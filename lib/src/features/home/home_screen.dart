@@ -8,6 +8,7 @@ import '../../shared/category_icon.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/budget_progress_tile.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
+import '../../shared/widgets/undo_snack_bar.dart';
 import '../transaction/transaction_form_sheet.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -219,7 +220,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        buildUndoSnackBar(
           content: const Text('삭제했어요'),
           action: SnackBarAction(
             label: '되돌리기',

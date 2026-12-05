@@ -8,6 +8,7 @@ import '../features/report/report_screen.dart';
 import '../features/transaction/transaction_form_sheet.dart';
 import '../features/transactions/transactions_screen.dart';
 import '../shared/widgets/quick_entry_fab.dart';
+import '../shared/widgets/undo_snack_bar.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/onboarding/coach_mark.dart';
 
@@ -184,7 +185,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        buildUndoSnackBar(
           content: const Text('저장했어요'),
           action: SnackBarAction(
             label: '저장 취소',

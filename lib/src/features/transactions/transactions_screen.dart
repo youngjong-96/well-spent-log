@@ -5,6 +5,7 @@ import '../../application/providers.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
+import '../../shared/widgets/undo_snack_bar.dart';
 import '../calendar/calendar_screen.dart';
 import '../transaction/transaction_form_sheet.dart';
 
@@ -357,7 +358,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        buildUndoSnackBar(
           content: const Text('삭제했어요'),
           action: SnackBarAction(
             label: '되돌리기',
