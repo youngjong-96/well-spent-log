@@ -8,6 +8,7 @@ import '../../domain/models/payment_method.dart';
 import '../../domain/models/transaction_draft.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/undo_snack_bar.dart';
 import '../onboarding/first_record_tour.dart';
 import '../onboarding/onboarding_style.dart';
 
@@ -41,7 +42,7 @@ class TransactionFormSheet extends ConsumerStatefulWidget {
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(
+          buildUndoSnackBar(
             content: const Text('수정했어요'),
             action: SnackBarAction(
               label: '되돌리기',

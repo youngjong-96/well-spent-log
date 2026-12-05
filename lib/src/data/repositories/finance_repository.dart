@@ -1057,32 +1057,27 @@ class FinanceRepository {
       return alerts;
     });
 
-    for (final (alertId, categoryName, threshold) in pending) {
-      try {
-        // Re-enabling only affects subsequent budget evaluations.
-        final shown =
-            await _settingsStore.getBudgetAlertsEnabled() &&
-            await _notificationService.showBudgetAlert(
-              id: alertId,
-              categoryName: categoryName,
-              threshold: threshold,
-            );
-        if (!shown) {
-          await db.delete(
-            'alert_history',
-            where: 'id = ?',
-            whereArgs: [alertId],
+    if (pending.isEmpty) return;
+    final (alertId, categoryName, threshold) = pending.last;
+    try {
+      // Re-enabling only affects subsequent budget evaluations.
+      final shown =
+          await _settingsStore.getBudgetAlertsEnabled() &&
+          await _notificationService.showBudgetAlert(
+            id: alertId,
+            categoryName: categoryName,
+            threshold: threshold,
           );
-        }
-      } catch (error, stackTrace) {
-        await db.delete('alert_history', where: 'id = ?', whereArgs: [alertId]);
-        log(
-          'Could not show budget alert',
-          error: error,
-          stackTrace: stackTrace,
-        );
-      }
+      if (shown) return;
+    } catch (error, stackTrace) {
+      log('Could not show budget alert', error: error, stackTrace: stackTrace);
     }
+    final ids = pending.map((alert) => alert.$1).toList();
+    await db.delete(
+      'alert_history',
+      where: "id IN (${List.filled(ids.length, '?').join(', ')})",
+      whereArgs: ids,
+    );
   }
 
   Future<TransactionRecord> _getTransaction(DatabaseExecutor db, int id) async {

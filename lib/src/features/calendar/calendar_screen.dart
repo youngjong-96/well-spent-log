@@ -7,6 +7,7 @@ import '../transaction/transaction_form_sheet.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
+import '../../shared/widgets/undo_snack_bar.dart';
 
 class CalendarScreen extends ConsumerStatefulWidget {
   const CalendarScreen({
@@ -236,7 +237,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
+        buildUndoSnackBar(
           content: const Text('삭제했어요'),
           action: SnackBarAction(
             label: '되돌리기',

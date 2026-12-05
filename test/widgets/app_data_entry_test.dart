@@ -15,13 +15,20 @@ import 'package:well_spent_log/src/data/repositories/finance_repository.dart';
 import 'package:well_spent_log/src/data/services/lock_service.dart';
 import 'package:well_spent_log/src/data/services/notification_service.dart';
 import 'package:well_spent_log/src/data/settings/settings_store.dart';
+import 'package:well_spent_log/src/domain/models/budget_period_range.dart';
+import 'package:well_spent_log/src/domain/models/budget_usage.dart';
 import 'package:well_spent_log/src/domain/models/category.dart';
 import 'package:well_spent_log/src/domain/models/expense_template.dart';
+import 'package:well_spent_log/src/domain/models/home_summary.dart';
+import 'package:well_spent_log/src/domain/models/money.dart';
 import 'package:well_spent_log/src/domain/models/payment_method.dart';
 import 'package:well_spent_log/src/domain/models/transaction_draft.dart';
 import 'package:well_spent_log/src/domain/models/transaction_record.dart';
+import 'package:well_spent_log/src/features/calendar/calendar_screen.dart';
+import 'package:well_spent_log/src/features/home/home_screen.dart';
 import 'package:well_spent_log/src/features/manage/payment_methods_screen.dart';
 import 'package:well_spent_log/src/features/manage/security_screen.dart';
+import 'package:well_spent_log/src/features/transactions/transactions_screen.dart';
 import 'package:well_spent_log/src/shared/formatters.dart';
 
 void main() {
@@ -280,6 +287,7 @@ void main() {
     expect(find.byType(TransactionFormSheet), findsNothing);
     expect(find.text('수정했어요'), findsOneWidget);
     expect(find.text('되돌리기'), findsOneWidget);
+    _expectUndoSnackBar(tester);
     tester.widget<SnackBarAction>(find.byType(SnackBarAction)).onPressed();
     await tester.pumpAndSettle();
     expect(repository.updatedDrafts.map((draft) => draft.amount), [7000, 5000]);
@@ -438,8 +446,89 @@ void main() {
     expect(repository.savedTransactions, hasLength(1));
     expect(find.text('저장했어요'), findsOneWidget);
     expect(find.text('저장 취소'), findsOneWidget);
+    _expectUndoSnackBar(tester);
     expect(tester.takeException(), isNull);
   });
+
+  for (final screen in ['home', 'transactions', 'calendar']) {
+    testWidgets('$screen deletion shows a floating undo snackbar', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(430, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final month = DateTime(2026, 11);
+      final record = TransactionRecord(
+        id: 42,
+        type: RecordType.expense,
+        occurredAt: month,
+        amount: 5000,
+        memo: '',
+        categoryId: 1,
+        categoryName: '식비',
+      );
+      final repository = _FakeSpendingRepository()..transactions = [record];
+      addTearDown(repository.dispose);
+      final controller = TransactionsScreenController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            financeRepositoryProvider.overrideWithValue(repository),
+            monthTransactionsProvider.overrideWith(
+              (ref, month) async => repository.transactions,
+            ),
+            homeSummaryProvider.overrideWith(
+              (ref) async => HomeSummary(
+                monthlyExpense: const Money(5000),
+                month: month,
+                budgetUsages: const [
+                  BudgetUsage(
+                    categoryId: 1,
+                    categoryName: '식비',
+                    spentAmount: Money(5000),
+                    budgetAmount: Money(10000),
+                    colorHex: '#84B6E2',
+                  ),
+                ],
+                period: BudgetPeriodRange(
+                  startDate: month,
+                  endDate: DateTime(2026, 11, 30),
+                ),
+                monthlyTransactions: repository.transactions,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: switch (screen) {
+                'home' => const HomeScreen(),
+                'transactions' => TransactionsScreen(controller: controller),
+                _ => CalendarScreen(month: month),
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (screen == 'home') {
+        await tester.tap(find.text('식비'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('내역 보기'));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.delete_outline));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '삭제'));
+      await tester.pumpAndSettle();
+
+      expect(repository.deletedId, record.id);
+      expect(find.text('삭제했어요'), findsOneWidget);
+      expect(find.text('되돌리기'), findsOneWidget);
+      _expectUndoSnackBar(tester);
+    });
+  }
 
   testWidgets('단계 안내로 메모와 확인을 오가고 언제든 저장한다', (tester) async {
     final repository = _FakeSpendingRepository();
@@ -605,6 +694,13 @@ void main() {
   });
 }
 
+void _expectUndoSnackBar(WidgetTester tester) {
+  final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+  expect(snackBar.persist, isFalse);
+  expect(snackBar.duration, const Duration(seconds: 3));
+  expect(snackBar.behavior, SnackBarBehavior.floating);
+}
+
 Future<void> _openExpenseForm(
   WidgetTester tester, {
   required FinanceRepository repository,
@@ -685,10 +781,17 @@ class _FakeSpendingRepository extends FinanceRepository {
   final _controller = StreamController<int>.broadcast();
   int _revision = 0;
   int? updatedId;
+  int? deletedId;
   TransactionDraft? updatedDraft;
   final updatedDrafts = <TransactionDraft>[];
   bool failNextSave = false;
   bool includeHiddenOptions = false;
+
+  @override
+  Future<void> softDeleteTransaction(int id) async {
+    deletedId = id;
+  }
+
   @override
   Future<void> updateTransaction(int id, TransactionDraft draft) async {
     updatedId = id;

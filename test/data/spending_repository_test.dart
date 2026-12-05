@@ -168,10 +168,54 @@ void main() {
   test('alert thresholds reset after refund and can trigger again', () async {
     await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
     await repository.addTransaction(draft(8000));
-    expect(alerts.thresholds, [50, 80]);
+    expect(alerts.thresholds, [80]);
     await repository.addTransaction(draft(4000, type: RecordType.refund));
     await repository.addTransaction(draft(1000));
-    expect(alerts.thresholds, [50, 80, 50]);
+    expect(alerts.thresholds, [80, 50]);
+  });
+
+  Future<List<Object?>> historyThresholds() async {
+    final db = await database.database;
+    final rows = await db.query('alert_history', orderBy: 'threshold');
+    return rows.map((row) => row['threshold']).toList();
+  }
+
+  test('a jump to 100 notifies only 100 and marks every threshold', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+    await repository.addTransaction(draft(10000));
+    expect(alerts.thresholds, [100]);
+    expect(await historyThresholds(), [50, 80, 100]);
+  });
+
+  test('a jump to 80 marks 50 and leaves 100 eligible', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+    await repository.addTransaction(draft(8000));
+    expect(alerts.thresholds, [80]);
+    expect(await historyThresholds(), [50, 80]);
+    await repository.addTransaction(draft(2000));
+    expect(alerts.thresholds, [80, 100]);
+    expect(await historyThresholds(), [50, 80, 100]);
+  });
+
+  test('gradual spending notifies once at each threshold', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+    await repository.addTransaction(draft(5000));
+    expect(alerts.thresholds, [50]);
+    await repository.addTransaction(draft(3000));
+    expect(alerts.thresholds, [50, 80]);
+    await repository.addTransaction(draft(2000));
+    expect(alerts.thresholds, [50, 80, 100]);
+  });
+
+  test('dropping below 50 after a jump to 100 resets every mark', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+    await repository.addTransaction(draft(10000));
+    expect(await historyThresholds(), [50, 80, 100]);
+    await repository.addTransaction(draft(6000, type: RecordType.refund));
+    expect(await historyThresholds(), isEmpty);
+    await repository.addTransaction(draft(1000));
+    expect(alerts.thresholds, [100, 50]);
+    expect(await historyThresholds(), [50]);
   });
 
   test(
@@ -197,7 +241,7 @@ void main() {
       expect(alerts.thresholds, isEmpty);
       await repository.addTransaction(draft(1));
       await repository.addTransaction(draft(1));
-      expect(alerts.thresholds, [50, 80]);
+      expect(alerts.thresholds, [80]);
     },
   );
 
@@ -221,7 +265,7 @@ void main() {
       expect(await db.query('alert_history'), isEmpty);
       await repository.addTransaction(draft(1));
       await repository.addTransaction(draft(1));
-      expect(alerts.thresholds, [50, 80, 100]);
+      expect(alerts.thresholds, [100]);
       expect(await db.query('alert_history'), hasLength(3));
     },
   );
@@ -408,17 +452,18 @@ void main() {
   );
 
   test(
-    'denied notifications leave their threshold eligible for delivery',
+    'denied notifications clear all new marks and retry the highest threshold',
     () async {
       await repository.setBudget(categoryId: 1, amount: 100, anchor: month);
       alerts.allowed = false;
-      final id = await repository.addTransaction(draft(50));
-      expect(await (await database.database).query('alert_history'), isEmpty);
+      await repository.addTransaction(draft(80));
+      expect(await historyThresholds(), isEmpty);
       expect(alerts.thresholds, isEmpty);
 
       alerts.allowed = true;
-      await repository.updateTransaction(id, draft(50));
-      expect(alerts.thresholds, [50]);
+      await repository.addTransaction(draft(20));
+      expect(alerts.thresholds, [100]);
+      expect(await historyThresholds(), [50, 80, 100]);
     },
   );
 
@@ -453,17 +498,18 @@ void main() {
   );
 
   test(
-    'failed notification does not fail a saved expense or consume its threshold',
+    'a delivery exception preserves the expense and clears all new marks',
     () async {
       await repository.setBudget(categoryId: 1, amount: 100, anchor: month);
       alerts.fail = true;
-      final id = await repository.addTransaction(draft(50));
+      final id = await repository.addTransaction(draft(100));
       expect((await repository.listTransactions()).single.id, id);
-      expect(await (await database.database).query('alert_history'), isEmpty);
+      expect(await historyThresholds(), isEmpty);
 
       alerts.fail = false;
-      await repository.updateTransaction(id, draft(50));
-      expect(alerts.thresholds, [50]);
+      await repository.updateTransaction(id, draft(80));
+      expect(alerts.thresholds, [80]);
+      expect(await historyThresholds(), [50, 80]);
     },
   );
 
@@ -528,8 +574,15 @@ void main() {
   test(
     'concurrent requests create one period and carry budgets forward once',
     () async {
-      await repository.setBudget(categoryId: 1, amount: 100, anchor: month);
-      final nextMonth = DateTime(month.year, month.month + 1);
+      // Initialize creates the current period before this test runs.
+      final now = DateTime.now();
+      final sourceMonth = DateTime(now.year, now.month + 1);
+      final nextMonth = DateTime(now.year, now.month + 2);
+      await repository.setBudget(
+        categoryId: 1,
+        amount: 100,
+        anchor: sourceMonth,
+      );
       final periods = await Future.wait([
         for (var i = 0; i < 3; i++) repository.ensureBudgetPeriod(nextMonth),
       ]);
