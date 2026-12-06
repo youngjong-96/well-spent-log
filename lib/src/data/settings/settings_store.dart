@@ -30,6 +30,18 @@ class SettingsStore {
 
   Future<SharedPreferences> get _preferences => SharedPreferences.getInstance();
 
+  // Device security preference. Keep it out of JSON backup and restore.
+  static const _biometricUnlockKey = 'biometric_unlock_enabled';
+
+  Future<bool> getBiometricUnlockEnabled() async =>
+      (await _preferences).getBool(_biometricUnlockKey) ?? false;
+
+  Future<void> setBiometricUnlockEnabled(bool enabled) async {
+    if (!await (await _preferences).setBool(_biometricUnlockKey, enabled)) {
+      throw StateError('Could not save biometric unlock preference.');
+    }
+  }
+
   Future<bool> getBudgetAlertsEnabled() async =>
       (await _preferences).getBool(_budgetAlertsEnabledKey) ?? true;
 

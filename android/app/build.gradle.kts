@@ -9,9 +9,15 @@ plugins {
 
 val signingPropertiesFile = rootProject.file("key.properties").takeIf { it.exists() }
     ?: rootProject.file("../../well-spent-log-keys/key.properties")
-val uploadSigningProperties = signingPropertiesFile.takeIf { it.exists() }?.let { file ->
+val uploadSigningProperties = signingPropertiesFile.takeIf { it.isFile }?.let { file ->
     Properties().apply { file.inputStream().use { load(it) } }
 }
+val uploadKeystore = uploadSigningProperties?.getProperty("storeFile")
+    ?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
+val hasUploadSigning = uploadKeystore?.isFile == true &&
+    listOf("storePassword", "keyAlias", "keyPassword").all {
+        !uploadSigningProperties?.getProperty(it).isNullOrBlank()
+    }
 
 android {
     namespace = "com.yjlee.well_spent_log"
@@ -35,9 +41,9 @@ android {
         versionName = flutter.versionName
     }
 
-    val uploadSigningConfig = uploadSigningProperties?.let { properties ->
+    val uploadSigningConfig = uploadSigningProperties?.takeIf { hasUploadSigning }?.let { properties ->
         signingConfigs.create("upload") {
-            storeFile = rootProject.file(properties.getProperty("storeFile"))
+            storeFile = uploadKeystore
             storePassword = properties.getProperty("storePassword")
             keyAlias = properties.getProperty("keyAlias")
             keyPassword = properties.getProperty("keyPassword")
@@ -46,7 +52,16 @@ android {
 
     buildTypes {
         release {
-            signingConfig = uploadSigningConfig ?: signingConfigs.getByName("debug")
+            signingConfig = uploadSigningConfig
+        }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(hasUploadSigning) {
+            "A complete key.properties and its upload keystore are required for release builds. " +
+                "Debug and profile builds do not need them."
         }
     }
 }
