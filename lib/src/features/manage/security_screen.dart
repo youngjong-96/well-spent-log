@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/providers.dart';
+import '../../data/services/biometric_service.dart';
+import '../lock/new_pin_dialog.dart';
 
 class SecurityScreen extends ConsumerStatefulWidget {
   const SecurityScreen({super.key});
@@ -12,7 +14,7 @@ class SecurityScreen extends ConsumerStatefulWidget {
 }
 
 class _SecurityScreenState extends ConsumerState<SecurityScreen> {
-  late Future<bool> _hasPinFuture;
+  late Future<({bool hasPin, bool biometricEnabled, String? hint})> _status;
   bool _saving = false;
 
   @override
@@ -22,15 +24,35 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
   }
 
   void _reload() {
-    _hasPinFuture = ref.read(lockServiceProvider).hasPin();
+    _status = _loadStatus();
+  }
+
+  Future<({bool hasPin, bool biometricEnabled, String? hint})>
+  _loadStatus() async {
+    final lock = ref.read(lockServiceProvider);
+    final biometrics = ref.read(biometricServiceProvider);
+    final settings = ref.read(settingsStoreProvider);
+    if (!await lock.hasPin()) {
+      return (hasPin: false, biometricEnabled: false, hint: 'PIN을 먼저 설정해 주세요');
+    }
+    final availability = await biometrics.biometricAvailability();
+    return (
+      hasPin: true,
+      biometricEnabled: await settings.getBiometricUnlockEnabled(),
+      hint: switch (availability) {
+        BiometricAvailability.available => null,
+        BiometricAvailability.notAvailable => '이 기기에서 지문 인식을 사용할 수 없어요',
+        BiometricAvailability.notEnrolled => '등록된 지문이 없어요',
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('앱 잠금')),
-      body: FutureBuilder<bool>(
-        future: _hasPinFuture,
+      body: FutureBuilder(
+        future: _status,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done || _saving) {
             return const Center(child: CircularProgressIndicator());
@@ -43,7 +65,8 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
               ),
             );
           }
-          final enabled = snapshot.data!;
+          final status = snapshot.data!;
+          final enabled = status.hasPin;
           return ListView(
             children: [
               ListTile(
@@ -66,6 +89,13 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _removePin,
                 ),
+              SwitchListTile(
+                secondary: const Icon(Icons.fingerprint),
+                title: const Text('지문으로 열기'),
+                subtitle: status.hint == null ? null : Text(status.hint!),
+                value: status.biometricEnabled,
+                onChanged: status.hint == null ? _setBiometricUnlock : null,
+              ),
             ],
           );
         },
@@ -73,68 +103,28 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
     );
   }
 
+  Future<void> _setBiometricUnlock(bool enabled) async {
+    if (_saving) return;
+    final auth = ref.read(deviceAuthProvider);
+    final settings = ref.read(settingsStoreProvider);
+    await _savePin(() async {
+      if (enabled) {
+        final result = await auth.authenticate(
+          reason: '지문으로 열기를 켜려면 지문을 확인해 주세요',
+          biometricOnly: true,
+        );
+        if (result != AuthResult.success || !mounted) return;
+      }
+      await settings.setBiometricUnlockEnabled(enabled);
+    }, errorMessage: '지문으로 열기 설정을 저장하지 못했어요.');
+  }
+
   Future<void> _setPin(bool enabled) async {
     if (enabled && !await _confirmCurrentPin('PIN을 변경할까요?', '계속')) {
       return;
     }
     if (!mounted) return;
-    var pin = '';
-    var confirmation = '';
-    String? errorText;
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('PIN 설정'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                autofocus: true,
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                maxLength: 8,
-                onChanged: (value) => pin = value,
-                decoration: InputDecoration(
-                  labelText: '숫자 4~8자리',
-                  errorText: errorText,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                obscureText: true,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                maxLength: 8,
-                onChanged: (value) => confirmation = value,
-                decoration: const InputDecoration(labelText: 'PIN 확인'),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('취소'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (pin.length < 4 || pin != confirmation) {
-                  setDialogState(() {
-                    errorText = pin.length < 4
-                        ? '4자리 이상 입력해 주세요.'
-                        : 'PIN이 서로 다릅니다.';
-                  });
-                  return;
-                }
-                Navigator.pop(context, pin);
-              },
-              child: const Text('저장'),
-            ),
-          ],
-        ),
-      ),
-    );
+    final result = await showNewPinDialog(context);
     if (result == null || !mounted) return;
     await _savePin(() => ref.read(lockServiceProvider).setPin(result));
   }
@@ -143,10 +133,18 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
     if (!await _confirmCurrentPin('잠금을 해제할까요?', '잠금 해제') || !mounted) {
       return;
     }
-    await _savePin(() => ref.read(lockServiceProvider).removePin());
+    final lock = ref.read(lockServiceProvider);
+    final settings = ref.read(settingsStoreProvider);
+    await _savePin(() async {
+      await settings.setBiometricUnlockEnabled(false);
+      await lock.removePin();
+    });
   }
 
-  Future<void> _savePin(Future<void> Function() save) async {
+  Future<void> _savePin(
+    Future<void> Function() save, {
+    String errorMessage = 'PIN 설정을 저장하지 못했어요.',
+  }) async {
     setState(() => _saving = true);
     try {
       await save();
@@ -154,7 +152,7 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('PIN 설정을 저장하지 못했어요.')));
+      ).showSnackBar(SnackBar(content: Text(errorMessage)));
     } finally {
       if (mounted) {
         setState(() {

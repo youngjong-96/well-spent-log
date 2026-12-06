@@ -14,12 +14,14 @@ class LockService {
   static const _saltKey = 'app_lock_salt';
   static const _hashKey = 'app_lock_hash';
 
+  static bool isValidPin(String pin) => RegExp(r'^\d{4,8}$').hasMatch(pin);
+
   Future<bool> hasPin() async {
     return await _storage.containsKey(key: _hashKey);
   }
 
   Future<void> setPin(String pin) async {
-    if (!RegExp(r'^\d{4,8}$').hasMatch(pin)) {
+    if (!isValidPin(pin)) {
       throw ArgumentError('PIN은 숫자 4~8자리여야 합니다.');
     }
     final random = Random.secure();
