@@ -23,6 +23,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   int _selectedIndex = 0;
   bool _onboardingDismissed = false;
   bool _hintDismissed = false;
+  bool _autoBackupScheduled = false;
   final _fabCoachKey = GlobalKey();
   late final TransactionsScreenController _transactionsController;
 
@@ -86,6 +87,26 @@ class _AppShellState extends ConsumerState<AppShell> {
           ref.invalidate(firstRecordHintProvider);
         },
       );
+    }
+    if (!_autoBackupScheduled) {
+      _autoBackupScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final showNotice = await ref
+            .read(backupServiceProvider)
+            .runAutoBackup();
+        if (!mounted) return;
+        ref.invalidate(lastBackupAtProvider);
+        if (showNotice) {
+          ScaffoldMessenger.of(this.context).showSnackBar(
+            const SnackBar(
+              content: Text('이번 달 자동 백업을 저장했어요.'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
+      });
     }
     final screens = [
       HomeScreen(onOpenCategoryDetails: _openCategoryDetails),

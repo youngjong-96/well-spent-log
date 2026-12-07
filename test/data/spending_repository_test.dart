@@ -13,6 +13,8 @@ import 'package:well_spent_log/src/data/settings/settings_store.dart';
 import 'package:well_spent_log/src/domain/models/transaction_draft.dart';
 import 'package:well_spent_log/src/domain/models/transaction_record.dart';
 
+import '../support/fake_backup_file_store.dart';
+
 class _Alerts extends NotificationService {
   final thresholds = <int>[];
   bool fail = false;
@@ -275,7 +277,11 @@ void main() {
     () async {
       final directory = await Directory.systemTemp.createTemp('alert_backup');
       addTearDown(() => directory.delete(recursive: true));
-      final service = BackupService(database, exportDirectory: directory);
+      final service = BackupService(
+        database,
+        exportDirectory: directory,
+        fileStore: FakeBackupFileStore(),
+      );
       final settings = SettingsStore();
       await settings.setBudgetAlertsEnabled(false);
       await repository.setCategoryAlertsEnabled(false, categoryId: 1);
@@ -352,7 +358,11 @@ void main() {
         'spending_exports_',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final backup = BackupService(database, exportDirectory: directory);
+      final backup = BackupService(
+        database,
+        exportDirectory: directory,
+        fileStore: FakeBackupFileStore(),
+      );
       await repository.savePaymentMethod(name: '네이버페이');
       final method = (await repository.listPaymentMethods()).last;
       await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
@@ -404,7 +414,11 @@ void main() {
     () async {
       final directory = await Directory.systemTemp.createTemp('spending_zip_');
       addTearDown(() => directory.delete(recursive: true));
-      final backup = BackupService(database, exportDirectory: directory);
+      final backup = BackupService(
+        database,
+        exportDirectory: directory,
+        fileStore: FakeBackupFileStore(),
+      );
       await repository.addTransaction(
         TransactionDraft(
           type: RecordType.expense,
@@ -553,7 +567,11 @@ void main() {
         'spending_exports_',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final backup = BackupService(database, exportDirectory: directory);
+      final backup = BackupService(
+        database,
+        exportDirectory: directory,
+        fileStore: FakeBackupFileStore(),
+      );
       final firstBackup = await backup.createJsonBackup();
       final firstCsv = await backup.createCsvExport();
       await repository.addTransaction(draft(1234));
@@ -613,7 +631,11 @@ void main() {
         'spending_exports_',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final backup = BackupService(database, exportDirectory: directory);
+      final backup = BackupService(
+        database,
+        exportDirectory: directory,
+        fileStore: FakeBackupFileStore(),
+      );
       await repository.addTransaction(draft(1234));
       final file = await backup.createJsonBackup();
       final data = jsonDecode(await file.readAsString()) as Map;

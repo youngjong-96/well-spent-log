@@ -1,19 +1,23 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../application/providers.dart';
+import '../../data/services/backup_service.dart';
 
 enum _CsvExportFormat { csv, zip }
 
 class BackupScreen extends ConsumerStatefulWidget {
-  const BackupScreen({this.onRestored, super.key});
+  const BackupScreen({this.onRestored, this.pickBackup, super.key});
 
   final VoidCallback? onRestored;
+  final Future<XFile?> Function()? pickBackup;
 
   @override
   ConsumerState<BackupScreen> createState() => _BackupScreenState();
@@ -21,9 +25,23 @@ class BackupScreen extends ConsumerStatefulWidget {
 
 class _BackupScreenState extends ConsumerState<BackupScreen> {
   bool _busy = false;
+  late Future<bool> _autoBackupEnabled;
+  late final Future<String> _backupLocation;
+  late final Future<File?> _migrationBackup;
+
+  @override
+  void initState() {
+    super.initState();
+    final service = ref.read(backupServiceProvider);
+    _autoBackupEnabled = ref.read(settingsStoreProvider).getAutoBackupEnabled();
+    _backupLocation = service.backupLocation();
+    _migrationBackup = service.findMigrationBackup();
+    unawaited(service.sweepStaleTempExports());
+  }
 
   @override
   Widget build(BuildContext context) {
+    final lastBackup = ref.watch(lastBackupAtProvider);
     return Scaffold(
       appBar: AppBar(title: const Text('백업과 내보내기')),
       body: ListView(
@@ -37,8 +55,35 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
             ),
           ),
           const Divider(height: 24),
+          FutureBuilder<bool>(
+            future: _autoBackupEnabled,
+            builder: (context, snapshot) => SwitchListTile(
+              title: const Text('월말 자동 백업'),
+              subtitle: FutureBuilder<String>(
+                future: _backupLocation,
+                builder: (context, location) => Text(
+                  location.hasError
+                      ? '저장 위치를 확인하지 못했어요.'
+                      : location.hasData
+                      ? '${location.data}\n최근 3개까지 보관해요.'
+                      : '최근 3개까지 보관해요.',
+                ),
+              ),
+              value: snapshot.data ?? true,
+              onChanged: _busy || !snapshot.hasData ? null : _setAutoBackup,
+            ),
+          ),
+          if (lastBackup.hasValue)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Text(
+                lastBackup.value == null
+                    ? '아직 백업한 적이 없어요'
+                    : '마지막 백업: ${_formatDate(lastBackup.value!)}',
+              ),
+            ),
           FutureBuilder<File?>(
-            future: ref.read(backupServiceProvider).findMigrationBackup(),
+            future: _migrationBackup,
             builder: (context, snapshot) {
               final file = snapshot.data;
               if (file == null) return const SizedBox.shrink();
@@ -92,13 +137,26 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
     );
   }
 
+  String _formatDate(DateTime date) => DateFormat('yyyy.MM.dd').format(date);
+
+  Future<void> _setAutoBackup(bool enabled) => _run(() async {
+    await ref.read(settingsStoreProvider).setAutoBackupEnabled(enabled);
+    if (mounted) setState(() => _autoBackupEnabled = Future.value(enabled));
+  });
+
   Future<void> _exportJson() async {
     if (!await _confirmSensitiveExport()) {
       return;
     }
     await _run(() async {
-      final file = await ref.read(backupServiceProvider).createJsonBackup();
-      await _share(file, '잘쓸결심 전체 백업');
+      final service = ref.read(backupServiceProvider);
+      final file = await service.createJsonBackup();
+      if (mounted) ref.invalidate(lastBackupAtProvider);
+      try {
+        await _share(file, '잘쓸결심 전체 백업');
+      } finally {
+        await service.removeTempExport(file);
+      }
     });
   }
 
@@ -137,53 +195,68 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       final file = format == _CsvExportFormat.zip
           ? await service.createCsvZipExport()
           : await service.createCsvExport();
-      await _share(file, '잘쓸결심 거래내역');
+      try {
+        await _share(file, '잘쓸결심 거래내역');
+      } finally {
+        await service.removeTempExport(file);
+      }
     });
   }
 
   Future<void> _importJson() async {
-    const jsonType = XTypeGroup(label: 'JSON 백업', extensions: ['json']);
-    final selected = await openFile(acceptedTypeGroups: [jsonType]);
-    if (selected == null || !mounted) {
-      return;
-    }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('현재 데이터를 교체할까요?'),
-        content: const Text(
-          '가져오기를 실행하면 현재 앱의 모든 지출·예산·결제수단 데이터가 '
-          '선택한 백업 내용으로 대체됩니다. 이 작업은 되돌릴 수 없습니다.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('교체하고 복원'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) {
-      return;
-    }
     await _run(() async {
-      final bytes = await selected.readAsBytes();
-      await ref.read(backupServiceProvider).restoreJson(bytes);
-      if (mounted) ref.invalidate(budgetAlertsEnabledProvider);
-      await ref.read(financeRepositoryProvider).refreshAfterRestore();
-      await ref.read(settingsStoreProvider).setOnboardingCompleted();
-      ref.invalidate(onboardingNeededProvider);
-      if (mounted) widget.onRestored?.call();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('백업을 복원했어요')));
+      const jsonType = XTypeGroup(label: 'JSON 백업', extensions: ['json']);
+      final selected =
+          await (widget.pickBackup?.call() ??
+              openFile(acceptedTypeGroups: [jsonType]));
+      if (selected == null || !mounted) return;
+      final service = ref.read(backupServiceProvider);
+      final backup = await service.prepareRestore(await selected.readAsBytes());
+      final location = await _backupLocation;
+      if (!mounted || !await _confirmRestore(backup, location) || !mounted) {
+        return;
       }
+      final repository = ref.read(financeRepositoryProvider);
+      final savedLocation = await service.restorePrepared(backup);
+      await repository.refreshAfterRestore();
+      if (!mounted) return;
+      ref.invalidate(budgetAlertsEnabledProvider);
+      ref.invalidate(onboardingNeededProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('백업을 복원했어요.\n안전 백업: $savedLocation')),
+      );
+      widget.onRestored?.call();
     });
+  }
+
+  Future<bool> _confirmRestore(PreparedBackup backup, String location) async {
+    final date = backup.exportedAt;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('현재 데이터를 교체할까요?'),
+            scrollable: true,
+            content: Text(
+              '${date == null ? '' : '백업 날짜: ${_formatDate(date)}\n'}'
+              '거래 ${backup.transactionCount}건 · 카테고리 ${backup.categoryCount}개\n\n'
+              '현재 기록·카테고리·예산·설정이 선택한 파일의 내용으로 바뀌어요.\n\n'
+              '복원 전에 현재 데이터를 안전 백업으로 먼저 저장해요.\n'
+              '$location\n복원전_백업_…json\n\n'
+              '잘못 골랐다면 안전 백업 파일을 다시 복원해 되돌릴 수 있어요.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('취소'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('교체하고 복원'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
   }
 
   Future<bool> _confirmSensitiveExport() async {
@@ -256,9 +329,15 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
       await operation();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('작업을 완료하지 못했어요: $error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is SafetyBackupException
+                  ? error.toString()
+                  : '작업을 완료하지 못했어요. 파일과 저장 공간을 확인해 주세요.',
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) {

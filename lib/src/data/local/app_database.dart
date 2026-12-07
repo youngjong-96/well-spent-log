@@ -9,12 +9,22 @@ import 'spending_data.dart';
 
 class AppDatabase {
   AppDatabase({DatabaseFactory? factory, String? databasePath})
-    : _factory = factory ?? databaseFactory,
-      _databasePath = databasePath;
+    : _injectedFactory = factory,
+      _databasePath = databasePath,
+      _singleInstance = true;
 
-  final DatabaseFactory _factory;
+  AppDatabase._forValidation(this._injectedFactory)
+    : _databasePath = inMemoryDatabasePath,
+      _singleInstance = false;
+
+  final DatabaseFactory? _injectedFactory;
+  DatabaseFactory get _factory => _injectedFactory ?? databaseFactory;
   final String? _databasePath;
+  final bool _singleInstance;
   Database? _database;
+
+  AppDatabase createValidationDatabase() =>
+      AppDatabase._forValidation(_factory);
 
   Future<Database> get database async {
     return _database ??= await _open();
@@ -27,6 +37,7 @@ class AppDatabase {
     return _factory.openDatabase(
       path,
       options: OpenDatabaseOptions(
+        singleInstance: _singleInstance,
         version: 4,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');

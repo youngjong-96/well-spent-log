@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/local/app_database.dart';
 import '../data/repositories/finance_repository.dart';
 import '../data/services/backup_service.dart';
+import '../data/services/backup_file_store.dart';
 import '../data/services/lock_service.dart';
 import '../data/services/notification_service.dart';
 import '../data/settings/settings_store.dart';
@@ -85,9 +86,21 @@ final budgetAlertsEnabledProvider = FutureProvider<bool>((ref) {
   return ref.watch(settingsStoreProvider).getBudgetAlertsEnabled();
 });
 
+final backupFileStoreProvider = Provider<BackupFileStore>(
+  (ref) => BackupFileStore.forDevice(),
+);
+
 final backupServiceProvider = Provider<BackupService>((ref) {
-  return BackupService(ref.watch(appDatabaseProvider));
+  return BackupService(
+    ref.watch(appDatabaseProvider),
+    fileStore: ref.watch(backupFileStoreProvider),
+    settings: ref.watch(settingsStoreProvider),
+  );
 });
+
+final lastBackupAtProvider = FutureProvider<DateTime?>(
+  (ref) => ref.watch(settingsStoreProvider).getLastBackupAt(),
+);
 
 final lockServiceProvider = Provider<LockService>((ref) {
   return const LockService();

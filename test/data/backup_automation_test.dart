@@ -1,0 +1,268 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:well_spent_log/src/data/local/app_database.dart';
+import 'package:well_spent_log/src/data/services/auto_backup_policy.dart';
+import 'package:well_spent_log/src/data/services/backup_service.dart';
+import 'package:well_spent_log/src/data/settings/settings_store.dart';
+
+import '../support/fake_backup_file_store.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
+
+  group('AutoBackupPolicy', () {
+    for (final (month, day) in [
+      (1, 31),
+      (2, 28),
+      (3, 31),
+      (4, 30),
+      (5, 31),
+      (6, 30),
+      (7, 31),
+      (8, 31),
+      (9, 30),
+      (10, 31),
+      (11, 30),
+      (12, 31),
+    ]) {
+      test('2026 month $month uses day $day', () {
+        final key = AutoBackupPolicy.monthKey(DateTime(2026, month));
+        final previous = AutoBackupPolicy.monthKey(DateTime(2026, month - 1));
+        expect(
+          AutoBackupPolicy.shouldRunNow(
+            DateTime(2026, month, day - 1),
+            previous,
+            true,
+          ),
+          isNull,
+        );
+        expect(
+          AutoBackupPolicy.shouldRunNow(
+            DateTime(2026, month, day),
+            previous,
+            true,
+          ),
+          key,
+        );
+        expect(
+          AutoBackupPolicy.shouldRunNow(DateTime(2026, month, day), key, true),
+          isNull,
+        );
+      });
+    }
+
+    test(
+      'handles leap years, catch-up, December rollover and disabled backup',
+      () {
+        final run = AutoBackupPolicy.shouldRunNow;
+        expect(run(DateTime(2027, 2, 28), '2027-01', true), '2027-02');
+        expect(run(DateTime(2028, 2, 28), '2028-01', true), isNull);
+        expect(run(DateTime(2028, 2, 29), '2028-01', true), '2028-02');
+        expect(run(DateTime(2026, 12, 31), '2026-11', true), '2026-12');
+        expect(run(DateTime(2027, 1, 1), '2026-11', true), '2026-12');
+        expect(run(DateTime(2027, 1, 15), '2026-12', true), isNull);
+        expect(run(DateTime(2027, 1, 31), null, false), isNull);
+      },
+    );
+  });
+
+  late DateTime now;
+  late AppDatabase database;
+  late Directory temp;
+  late SettingsStore settings;
+  late BackupService service;
+  late FakeBackupFileStore store;
+  late List<String> messages;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    now = DateTime(2026, 12, 31, 14, 35);
+    temp = await Directory.systemTemp.createTemp('backup_automation_');
+    addTearDown(() => temp.delete(recursive: true));
+    database = AppDatabase(
+      factory: databaseFactoryFfi,
+      databasePath: inMemoryDatabasePath,
+    );
+    addTearDown(database.close);
+    settings = SettingsStore();
+    store = FakeBackupFileStore();
+    messages = [];
+    service = BackupService(
+      database,
+      fileStore: store,
+      clock: () => now,
+      exportDirectory: temp,
+      settings: settings,
+      logMessage: messages.add,
+    );
+  });
+
+  test(
+    'successful auto backups update history, notify once and rotate only auto files',
+    () async {
+      store.files['복원전_백업_20261231_143500.json'] = Uint8List(0);
+      store.files['자동백업_202613.json'] = Uint8List(0);
+      store.files['copied_자동백업_202610.json'] = Uint8List(0);
+      expect(await service.runAutoBackup(), isTrue);
+      expect(await settings.getLastBackupAt(), now);
+      expect(await settings.getLastAutoBackupMonthKey(), '2026-12');
+      for (final (month, day) in [(1, 31), (2, 28), (3, 31)]) {
+        now = DateTime(2027, month, day);
+        expect(await service.runAutoBackup(), isFalse);
+      }
+      expect(await settings.getLastBackupAt(), now);
+      expect(await settings.getLastAutoBackupMonthKey(), '2027-03');
+      expect(store.deleted, ['자동백업_202612.json']);
+      expect(
+        store.files.keys,
+        unorderedEquals([
+          '복원전_백업_20261231_143500.json',
+          '자동백업_202613.json',
+          'copied_자동백업_202610.json',
+          '자동백업_202701.json',
+          '자동백업_202702.json',
+          '자동백업_202703.json',
+        ]),
+      );
+    },
+  );
+
+  test(
+    'automatic save failure leaves history untouched and retries next opening',
+    () async {
+      store.beforeSave = (_, _) async => throw StateError('private test data');
+      expect(await service.runAutoBackup(), isFalse);
+      expect(await settings.getLastBackupAt(), isNull);
+      expect(await settings.getLastAutoBackupMonthKey(), isNull);
+      expect(store.files, isEmpty);
+      expect(messages, ['Automatic backup failed.']);
+      store.beforeSave = null;
+      now = DateTime(2027, 1, 1);
+      expect(await service.runAutoBackup(), isTrue);
+      expect(store.files.keys, ['자동백업_202612.json']);
+    },
+  );
+
+  test(
+    'existing auto backup with a collision suffix prevents a duplicate',
+    () async {
+      store.files['자동백업_202612 (1).json'] = Uint8List(0);
+      await service.runAutoBackup();
+      expect(await settings.getLastAutoBackupMonthKey(), '2026-12');
+      expect(store.files.keys, ['자동백업_202612 (1).json']);
+    },
+  );
+
+  Future<List<int>> incomingBackup() async {
+    final file = await service.createJsonBackup();
+    final incoming =
+        jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    (incoming['categories'] as List).first['name'] = 'Restored';
+    return utf8.encode(jsonEncode(incoming));
+  }
+
+  Future<Object?> categoryName() async =>
+      (await (await database.database).query(
+        'categories',
+        where: 'id = 1',
+      )).single['name'];
+
+  test(
+    'snapshot reads current data and completes before replacement',
+    () async {
+      final before = await categoryName();
+      await settings.setAutoBackupEnabled(false);
+      await settings.setLastAutoBackupMonthKey('2026-11');
+      store.beforeSave = (name, bytes) async {
+        expect(name, '복원전_백업_20261231_143500.json');
+        expect(await categoryName(), before);
+        final exported = jsonDecode(utf8.decode(bytes)) as Map;
+        expect((exported['categories'] as List).first['name'], before);
+      };
+      final incoming = await incomingBackup();
+      await service.restoreJson(incoming);
+      expect(await categoryName(), 'Restored');
+      expect(store.files.keys, ['복원전_백업_20261231_143500.json']);
+      expect(await settings.getAutoBackupEnabled(), isFalse);
+      expect(await settings.getLastAutoBackupMonthKey(), '2026-11');
+      expect(await settings.getLastBackupAt(), now);
+      store.beforeSave = null;
+      await service.restoreJson(incoming);
+      expect(store.files.keys, [
+        '복원전_백업_20261231_143500.json',
+        '복원전_백업_20261231_143500 (1).json',
+      ]);
+    },
+  );
+
+  test(
+    'snapshot failure aborts restore without changing current data',
+    () async {
+      final before = await categoryName();
+      store.beforeSave = (_, _) async =>
+          throw const FileSystemException('disk full');
+      await expectLater(
+        service.restoreJson(await incomingBackup()),
+        throwsA(isA<SafetyBackupException>()),
+      );
+      expect(await categoryName(), before);
+      expect(store.files, isEmpty);
+    },
+  );
+
+  test(
+    'corrupt JSON and invalid database constraints never create a snapshot',
+    () async {
+      final before = await categoryName();
+      await expectLater(
+        service.restoreJson(utf8.encode('{')),
+        throwsFormatException,
+      );
+      final incoming = jsonDecode(utf8.decode(await incomingBackup())) as Map;
+      (incoming['categories'] as List).add(
+        (incoming['categories'] as List).first,
+      );
+      await expectLater(
+        service.restoreJson(utf8.encode(jsonEncode(incoming))),
+        throwsA(isA<DatabaseException>()),
+      );
+      expect(await categoryName(), before);
+      expect(store.files, isEmpty);
+    },
+  );
+
+  test(
+    'temp cleanup removes owned exports and leaves fresh and unrelated files',
+    () async {
+      now = DateTime.now();
+      final backup = await service.createJsonBackup();
+      final csv = await service.createCsvExport();
+      final zip = await service.createCsvZipExport();
+      expect((await temp.list().toList()).length, 3);
+      final unrelated = await File(
+        '${temp.path}/other.json',
+      ).writeAsString('{}');
+      final stale = now.subtract(const Duration(days: 2));
+      await csv.setLastModified(stale);
+      await unrelated.setLastModified(stale);
+      final outside = await Directory.systemTemp.createTemp('backup_outside_');
+      addTearDown(() => outside.delete(recursive: true));
+      final outsideFile = await backup.copy(
+        '${outside.path}/${backup.uri.pathSegments.last}',
+      );
+      await service.removeTempExport(outsideFile);
+      await service.removeTempExport(backup);
+      await service.sweepStaleTempExports();
+      expect(await backup.exists(), isFalse);
+      expect(await csv.exists(), isFalse);
+      expect(await zip.exists(), isTrue);
+      expect(await unrelated.exists(), isTrue);
+      expect(await outsideFile.exists(), isTrue);
+    },
+  );
+}
