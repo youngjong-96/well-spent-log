@@ -201,9 +201,68 @@ void main() {
   );
 
   test(
+    'safety rotation runs after save and protects the new file in a timestamp tie',
+    () async {
+      const base = '복원전_백업_20261231_143500';
+      const created = '$base (1).json';
+      const auto = '자동백업_202612.json';
+      const foreign = '복원전_백업_20200101_000000.json';
+      const older = '복원전_백업_20261230_143500.json';
+      for (final name in [
+        '$base.json',
+        '$base (2).json',
+        '$base (3).json',
+        older,
+        auto,
+        foreign,
+      ]) {
+        store.files[name] = Uint8List(0);
+      }
+      store.foreignFiles.add(foreign);
+      store.beforeSafetyList = () {
+        expect(store.files[created], isNotEmpty);
+        expect(store.deleted, isEmpty);
+      };
+
+      final backup = await service.prepareRestore(await incomingBackup());
+      expect(await service.restorePrepared(backup), endsWith('/$created'));
+      expect(store.deleted, ['$base (2).json', older]);
+      expect(
+        store.files.keys,
+        unorderedEquals([
+          '$base.json',
+          '$base (3).json',
+          created,
+          auto,
+          foreign,
+        ]),
+      );
+    },
+  );
+
+  test('safety cleanup failure still restores data', () async {
+    for (var day = 28; day <= 30; day++) {
+      store.files['복원전_백업_202612${day}_143500.json'] = Uint8List(0);
+    }
+    final attempts = <String>[];
+    store.beforeSafetyDelete = (id) {
+      attempts.add(id);
+      throw const FileSystemException('delete failed');
+    };
+
+    await service.restoreJson(await incomingBackup());
+    expect(await categoryName(), 'Restored');
+    expect(attempts, ['복원전_백업_20261228_143500.json']);
+    expect(store.files, hasLength(4));
+    expect(messages, ['Safety backup cleanup failed.']);
+  });
+
+  test(
     'snapshot failure aborts restore without changing current data',
     () async {
       final before = await categoryName();
+      var listedForCleanup = false;
+      store.beforeSafetyList = () => listedForCleanup = true;
       store.beforeSave = (_, _) async =>
           throw const FileSystemException('disk full');
       await expectLater(
@@ -211,6 +270,7 @@ void main() {
         throwsA(isA<SafetyBackupException>()),
       );
       expect(await categoryName(), before);
+      expect(listedForCleanup, isFalse);
       expect(store.files, isEmpty);
     },
   );

@@ -17,6 +17,9 @@ import 'package:well_spent_log/src/features/manage/backup_screen.dart';
 
 import '../support/fake_backup_file_store.dart';
 
+const _encryptionNotice =
+    '백업 파일은 암호화되지 않아서, 폰 잠금을 풀 수 있으면 파일 앱에서 앱 PIN 없이 열 수 있어요.';
+
 class _Backup extends BackupService {
   _Backup({
     FakeBackupFileStore? store,
@@ -141,6 +144,12 @@ void main() {
     await open(tester);
     expect(find.text('마지막 백업: 2026.12.31'), findsOneWidget);
     final toggle = find.widgetWithText(SwitchListTile, '월말 자동 백업');
+    final notice = find.text(_encryptionNotice);
+    expect(notice, findsOneWidget);
+    expect(
+      tester.getTopLeft(notice).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(toggle).dy),
+    );
     expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
@@ -192,6 +201,14 @@ void main() {
       expect(find.textContaining('현재 기록·카테고리·예산·설정'), findsOneWidget);
       expect(find.textContaining('Download/잘쓸결심 폴더'), findsWidgets);
       expect(find.textContaining('복원전_백업_'), findsOneWidget);
+      expect(find.textContaining('안전 백업은 최근 3개까지 보관해요.'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(_encryptionNotice),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('되돌릴 수 있어요'), findsOneWidget);
       await tester.tap(find.text('취소'));
       await tester.pumpAndSettle();

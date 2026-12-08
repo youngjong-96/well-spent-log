@@ -21,7 +21,7 @@ import java.io.File
 class MainActivity : FlutterFragmentActivity() {
     private val backupFolder = "${Environment.DIRECTORY_DOWNLOADS}/잘쓸결심"
     private val autoName = Regex("""자동백업_\d{4}(0[1-9]|1[0-2])(?: \(\d+\))?\.json""")
-    private val safetyName = Regex("""복원전_백업_\d{8}_\d{6}\.json""")
+    private val safetyName = Regex("""복원전_백업_\d{8}_\d{6}(?: \(\d+\))?\.json""")
     private val backupMime = "application/json"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,15 +51,19 @@ class MainActivity : FlutterFragmentActivity() {
                             if (modern) saveDownload(name, bytes) else saveLegacy(name, bytes)
                         )
                     }
-                    "list" -> result.success(if (modern) autoDownloads() else legacyAutoFiles())
-                    "delete" -> {
+                    "list", "listSafety" -> {
+                        val pattern = if (call.method == "listSafety") safetyName else autoName
+                        result.success(if (modern) backupDownloads(pattern) else legacyFiles(pattern))
+                    }
+                    "delete", "deleteSafety" -> {
+                        val pattern = if (call.method == "deleteSafety") safetyName else autoName
                         val id = requireNotNull(call.argument<String>("id"))
                         if (modern) {
-                            val row = autoDownloads().firstOrNull { it["id"] == id }
+                            val row = backupDownloads(pattern).firstOrNull { it["id"] == id }
                             if (row != null) {
                                 check(contentResolver.delete(downloadUri(id.toLong()), null, null) == 1)
                             }
-                        } else if (legacyAutoFiles().any { it["id"] == id }) {
+                        } else if (legacyFiles(pattern).any { it["id"] == id }) {
                             check(File(legacyDirectory(), id).delete())
                         }
                         result.success(null)
@@ -128,7 +132,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     @android.annotation.TargetApi(Build.VERSION_CODES.Q)
-    private fun autoDownloads(): List<Map<String, String>> {
+    private fun backupDownloads(pattern: Regex): List<Map<String, String>> {
         val projection = arrayOf(MediaColumns._ID, MediaColumns.DISPLAY_NAME, MediaColumns.OWNER_PACKAGE_NAME)
         return checkNotNull(contentResolver.query(
             downloads(), projection,
@@ -139,7 +143,7 @@ class MainActivity : FlutterFragmentActivity() {
             buildList {
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(1)
-                    if (cursor.getString(2) == packageName && autoName.matches(name)) {
+                    if (cursor.getString(2) == packageName && pattern.matches(name)) {
                         add(mapOf("id" to cursor.getLong(0).toString(), "name" to name))
                     }
                 }
@@ -173,11 +177,11 @@ class MainActivity : FlutterFragmentActivity() {
         return "Android/data/$packageName/files/잘쓸결심/${file.name}"
     }
 
-    private fun legacyAutoFiles(): List<Map<String, String>> {
+    private fun legacyFiles(pattern: Regex): List<Map<String, String>> {
         val directory = legacyDirectory()
         if (!directory.exists()) return emptyList()
         return checkNotNull(directory.listFiles())
-            .filter { it.isFile && autoName.matches(it.name) }
+            .filter { it.isFile && pattern.matches(it.name) }
             .sortedByDescending { it.lastModified() }
             .map { mapOf("id" to it.name, "name" to it.name) }
     }

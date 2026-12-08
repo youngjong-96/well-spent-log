@@ -296,13 +296,23 @@ class BackupService {
     try {
       final String location;
       try {
-        // Safety backups remain available until the user deletes them.
         location = await _fileStore.save(
           '복원전_백업_${_timestamp(_clock())}.json',
           await _exportJson(),
         );
       } catch (_) {
         throw const SafetyBackupException();
+      }
+      try {
+        final createdName = p.basename(location);
+        final saved = await _fileStore.listSafetyBackups();
+        // Reserve one slot for the current snapshot even when ordering ties.
+        for (final entry
+            in saved.where((entry) => entry.name != createdName).skip(2)) {
+          await _fileStore.deleteSafetyBackup(entry.id);
+        }
+      } catch (_) {
+        _logMessage('Safety backup cleanup failed.');
       }
       await _replaceRows(await _appDatabase.database, backup._data);
       await _settings.setOnboardingCompleted();

@@ -27,6 +27,10 @@ abstract interface class BackupFileStore {
   Future<String> save(String name, Uint8List bytes);
   Future<List<AutoBackupEntry>> listAutoBackups();
   Future<void> delete(AutoBackupEntry entry);
+
+  /// Lists app-created safety backups, newest first.
+  Future<List<({String id, String name})>> listSafetyBackups();
+  Future<void> deleteSafetyBackup(String id);
 }
 
 class AndroidBackupFileStore implements BackupFileStore {
@@ -55,11 +59,28 @@ class AndroidBackupFileStore implements BackupFileStore {
   @override
   Future<void> delete(AutoBackupEntry entry) =>
       _channel.invokeMethod<void>('delete', {'id': entry.id});
+
+  @override
+  Future<List<({String id, String name})>> listSafetyBackups() async {
+    final rows = await _channel.invokeListMethod<Map<Object?, Object?>>(
+      'listSafety',
+    );
+    return [
+      for (final row in rows!)
+        (id: row['id']! as String, name: row['name']! as String),
+    ];
+  }
+
+  @override
+  Future<void> deleteSafetyBackup(String id) =>
+      _channel.invokeMethod<void>('deleteSafety', {'id': id});
 }
 
 // Keep restore available on non-Android platforms using their app documents.
 class _DocumentsBackupFileStore implements BackupFileStore {
   const _DocumentsBackupFileStore();
+
+  static final _safetyName = RegExp(r'^복원전_백업_\d{8}_\d{6}(?: \(\d+\))?\.json$');
 
   Future<Directory> get _directory async => Directory(
     p.join((await getApplicationDocumentsDirectory()).path, '잘쓸결심'),
@@ -111,7 +132,31 @@ class _DocumentsBackupFileStore implements BackupFileStore {
   @override
   Future<void> delete(AutoBackupEntry entry) async {
     if (entry.id != entry.name || entry.monthKey == null) return;
-    final file = File(p.join((await _directory).path, entry.name));
+    await _deleteFile(entry.name);
+  }
+
+  @override
+  Future<List<({String id, String name})>> listSafetyBackups() async {
+    final directory = await _directory;
+    if (!await directory.exists()) return [];
+    final files = <({String name, DateTime modified})>[];
+    await for (final file in directory.list(followLinks: false)) {
+      final name = p.basename(file.path);
+      if (file is File && _safetyName.hasMatch(name)) {
+        files.add((name: name, modified: await file.lastModified()));
+      }
+    }
+    files.sort((a, b) => b.modified.compareTo(a.modified));
+    return [for (final file in files) (id: file.name, name: file.name)];
+  }
+
+  @override
+  Future<void> deleteSafetyBackup(String id) async {
+    if (_safetyName.hasMatch(id)) await _deleteFile(id);
+  }
+
+  Future<void> _deleteFile(String name) async {
+    final file = File(p.join((await _directory).path, name));
     if (await FileSystemEntity.type(file.path, followLinks: false) ==
         FileSystemEntityType.file) {
       await file.delete();

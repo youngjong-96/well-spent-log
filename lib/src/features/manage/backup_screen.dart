@@ -24,6 +24,9 @@ class BackupScreen extends ConsumerStatefulWidget {
 }
 
 class _BackupScreenState extends ConsumerState<BackupScreen> {
+  static const _encryptionNotice =
+      '백업 파일은 암호화되지 않아서, 폰 잠금을 풀 수 있으면 파일 앱에서 앱 PIN 없이 열 수 있어요.';
+
   bool _busy = false;
   late Future<bool> _autoBackupEnabled;
   late final Future<String> _backupLocation;
@@ -72,6 +75,10 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
               value: snapshot.data ?? true,
               onChanged: _busy || !snapshot.hasData ? null : _setAutoBackup,
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: _backupNotice(context),
           ),
           if (lastBackup.hasValue)
             Padding(
@@ -138,6 +145,16 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
   }
 
   String _formatDate(DateTime date) => DateFormat('yyyy.MM.dd').format(date);
+
+  Widget _backupNotice(BuildContext context) {
+    final theme = Theme.of(context);
+    return Text(
+      _encryptionNotice,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
+    );
+  }
 
   Future<void> _setAutoBackup(bool enabled) => _run(() async {
     await ref.read(settingsStoreProvider).setAutoBackupEnabled(enabled);
@@ -236,13 +253,23 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
           builder: (context) => AlertDialog(
             title: const Text('현재 데이터를 교체할까요?'),
             scrollable: true,
-            content: Text(
-              '${date == null ? '' : '백업 날짜: ${_formatDate(date)}\n'}'
-              '거래 ${backup.transactionCount}건 · 카테고리 ${backup.categoryCount}개\n\n'
-              '현재 기록·카테고리·예산·설정이 선택한 파일의 내용으로 바뀌어요.\n\n'
-              '복원 전에 현재 데이터를 안전 백업으로 먼저 저장해요.\n'
-              '$location\n복원전_백업_…json\n\n'
-              '잘못 골랐다면 안전 백업 파일을 다시 복원해 되돌릴 수 있어요.',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${date == null ? '' : '백업 날짜: ${_formatDate(date)}\n'}'
+                  '거래 ${backup.transactionCount}건 · 카테고리 ${backup.categoryCount}개\n\n'
+                  '현재 기록·카테고리·예산·설정이 선택한 파일의 내용으로 바뀌어요.\n\n'
+                  '복원 전에 현재 데이터를 안전 백업으로 먼저 저장해요.\n'
+                  '$location\n복원전_백업_…json\n'
+                  '안전 백업은 최근 3개까지 보관해요.',
+                ),
+                const SizedBox(height: 8),
+                _backupNotice(context),
+                const SizedBox(height: 12),
+                const Text('잘못 골랐다면 안전 백업 파일을 다시 복원해 되돌릴 수 있어요.'),
+              ],
             ),
             actions: [
               TextButton(
