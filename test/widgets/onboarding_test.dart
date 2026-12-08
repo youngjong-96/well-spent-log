@@ -23,6 +23,8 @@ import 'package:well_spent_log/src/features/onboarding/onboarding_screen.dart';
 import 'package:well_spent_log/src/features/onboarding/first_record_tour.dart';
 import 'package:well_spent_log/src/features/transaction/transaction_form_sheet.dart';
 
+import '../support/fake_backup_file_store.dart';
+
 class _AlertPermissions extends NotificationService {
   bool granted = true;
   int requests = 0;
@@ -634,7 +636,7 @@ void main() {
       data[table] = await db.query(table);
     }
     await SettingsStore().setFirstRecordHintPending(true);
-    final service = BackupService(database);
+    final service = BackupService(database, fileStore: FakeBackupFileStore());
     await service.restoreJson(utf8.encode(jsonEncode(data)));
     expect(await SettingsStore().getOnboardingCompleted(), isTrue);
     expect(await SettingsStore().getFirstRecordHintPending(), isFalse);

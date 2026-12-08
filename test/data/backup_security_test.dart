@@ -8,6 +8,8 @@ import 'package:well_spent_log/src/data/local/app_database.dart';
 import 'package:well_spent_log/src/data/services/backup_service.dart';
 import 'package:well_spent_log/src/data/settings/settings_store.dart';
 
+import '../support/fake_backup_file_store.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
@@ -26,7 +28,11 @@ void main() {
         'backup_security_',
       );
       addTearDown(() => directory.delete(recursive: true));
-      final backup = BackupService(database, exportDirectory: directory);
+      final backup = BackupService(
+        database,
+        exportDirectory: directory,
+        fileStore: FakeBackupFileStore(),
+      );
 
       await settings.setBiometricUnlockEnabled(true);
       final file = await backup.createJsonBackup();

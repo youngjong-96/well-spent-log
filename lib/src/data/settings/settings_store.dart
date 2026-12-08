@@ -30,6 +30,48 @@ class SettingsStore {
 
   Future<SharedPreferences> get _preferences => SharedPreferences.getInstance();
 
+  // Backup scheduling and history stay on this device, outside JSON backups.
+  Future<bool> getAutoBackupEnabled() async =>
+      (await _preferences).getBool('auto_backup_enabled') ?? true;
+
+  Future<void> setAutoBackupEnabled(bool enabled) async {
+    if (!await (await _preferences).setBool('auto_backup_enabled', enabled)) {
+      throw StateError('Could not save auto backup preference.');
+    }
+  }
+
+  Future<DateTime?> getLastBackupAt() async {
+    final value = (await _preferences).getString('last_backup_at');
+    return value == null ? null : DateTime.tryParse(value);
+  }
+
+  Future<void> setLastBackupAt(DateTime date) async {
+    if (!await (await _preferences).setString(
+      'last_backup_at',
+      date.toIso8601String(),
+    )) {
+      throw StateError('Could not save backup date.');
+    }
+  }
+
+  Future<String?> getLastAutoBackupMonthKey() async =>
+      (await _preferences).getString('last_auto_backup_month_key');
+
+  Future<void> setLastAutoBackupMonthKey(String key) async {
+    if (!await (await _preferences).setString(
+      'last_auto_backup_month_key',
+      key,
+    )) {
+      throw StateError('Could not save auto backup month.');
+    }
+  }
+
+  Future<bool> markFirstAutoBackupNotice() async {
+    final preferences = await _preferences;
+    if (preferences.getBool('auto_backup_notice_shown') ?? false) return false;
+    return preferences.setBool('auto_backup_notice_shown', true);
+  }
+
   // Device security preference. Keep it out of JSON backup and restore.
   static const _biometricUnlockKey = 'biometric_unlock_enabled';
 

@@ -6,6 +6,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:well_spent_log/src/data/local/app_database.dart';
 import 'package:well_spent_log/src/data/services/backup_service.dart';
 
+import '../support/fake_backup_file_store.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
@@ -198,6 +200,7 @@ void main() {
         // The same full old snapshot remains importable by the new app offline.
         await BackupService(
           appDatabase,
+          fileStore: FakeBackupFileStore(),
         ).restoreJson(utf8.encode(jsonEncode(backup)));
         expect((await db.query('transactions')).map((row) => row['id']), [
           1,
