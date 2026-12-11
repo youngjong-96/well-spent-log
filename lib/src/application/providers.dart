@@ -175,6 +175,12 @@ final monthTransactionsProvider =
           );
     });
 
+final allPeriodTransactionSearchProvider = FutureProvider.autoDispose
+    .family<List<TransactionRecord>, String>((ref, query) async {
+      ref.watch(dataRevisionProvider);
+      return ref.watch(financeRepositoryProvider).searchTransactions(query);
+    });
+
 final reportProvider = FutureProvider.family<ReportSummary, DateTime>((
   ref,
   month,

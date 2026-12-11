@@ -84,9 +84,7 @@ class FinanceRepository {
       ),
       monthlyTransactions: monthly,
       month: month,
-      monthlyExpense: Money(
-        monthly.fold(0, (sum, record) => sum - record.signedAmount),
-      ),
+      monthlyExpense: Money(netExpenseTotal(monthly)),
     );
   }
 
@@ -194,6 +192,26 @@ class FinanceRepository {
     DateTime? endExclusive,
     int? limit,
     RecordType? type,
+  }) => _listTransactions(
+    start: start,
+    endExclusive: endExclusive,
+    limit: limit,
+    type: type,
+  );
+
+  Future<List<TransactionRecord>> searchTransactions(
+    String query, {
+    DateTime? start,
+    DateTime? endExclusive,
+  }) =>
+      _listTransactions(start: start, endExclusive: endExclusive, query: query);
+
+  Future<List<TransactionRecord>> _listTransactions({
+    DateTime? start,
+    DateTime? endExclusive,
+    int? limit,
+    RecordType? type,
+    String query = '',
   }) async {
     final db = await _database.database;
     final where = <String>['t.deleted_at IS NULL'];
@@ -209,6 +227,20 @@ class FinanceRepository {
     if (type != null) {
       where.add('t.type = ?');
       arguments.add(type.name);
+    }
+    final normalizedQuery = query.trim();
+    if (normalizedQuery.isNotEmpty) {
+      final escaped = normalizedQuery
+          .replaceAll('!', '!!')
+          .replaceAll('%', '!%')
+          .replaceAll('_', '!_');
+      final pattern = '%$escaped%';
+      where.add('''
+        (t.memo LIKE ? ESCAPE '!'
+          OR c.name LIKE ? ESCAPE '!'
+          OR pm.name LIKE ? ESCAPE '!')
+      ''');
+      arguments.addAll([pattern, pattern, pattern]);
     }
     final rows = await db.rawQuery('''
       $_transactionSelect

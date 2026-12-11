@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -37,7 +39,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   late DateTime _month;
   _TransactionsView _view = _TransactionsView.list;
   String _query = '';
+  final _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  bool _allPeriods = false;
   int? _categoryFilterId;
+  String? _categoryFilterName;
   String? _paymentFilter;
   _TransactionSort _sort = _TransactionSort.dateDesc;
   int _page = 0;
@@ -62,6 +68,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
     widget.controller.removeListener(_handleOpenCategory);
     super.dispose();
   }
@@ -71,11 +79,38 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     setState(() {
       _month = DateTime(now.year, now.month);
       _view = _TransactionsView.list;
-      _query = '';
+      _resetSearch();
       _categoryFilterId = widget.controller.categoryId;
+      _categoryFilterName = null;
       _paymentFilter = null;
       _page = 0;
     });
+  }
+
+  void _resetSearch() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
+    _query = '';
+    _allPeriods = false;
+  }
+
+  void _updateQuery(String value) {
+    final query = value.trim();
+    _searchDebounce?.cancel();
+    if (query.isEmpty) {
+      setState(() {
+        _query = '';
+        _allPeriods = false;
+        _page = 0;
+      });
+    } else {
+      _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+        setState(() {
+          _query = query;
+          _page = 0;
+        });
+      });
+    }
   }
 
   @override
@@ -139,28 +174,37 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         ),
       ),
       data: (records) {
-        final expenseRecords = records.toList();
+        final search = _allPeriods && _query.isNotEmpty
+            ? ref.watch(allPeriodTransactionSearchProvider(_query))
+            : null;
+        final searchRecords = search?.value ?? const <TransactionRecord>[];
+        final filterRecords = [...records, ...searchRecords];
         final categories = <int, String>{
-          for (final record in expenseRecords)
+          if (_allPeriods &&
+              _categoryFilterId != null &&
+              _categoryFilterName != null)
+            _categoryFilterId!: _categoryFilterName!,
+          for (final record in filterRecords)
             if (record.categoryId != null && record.categoryName != null)
               record.categoryId!: record.categoryName!,
         };
-        final paymentNames =
-            expenseRecords
-                .map(_paymentName)
-                .where((name) => name.isNotEmpty)
-                .toSet()
-                .toList()
-              ..sort();
+        final paymentNames = {
+          if (_allPeriods && _paymentFilter != null) _paymentFilter!,
+          for (final record in filterRecords)
+            if (_paymentName(record).isNotEmpty) _paymentName(record),
+        }.toList()..sort();
         final effectiveCategory = categories.containsKey(_categoryFilterId)
             ? _categoryFilterId
             : null;
         final effectivePayment = paymentNames.contains(_paymentFilter)
             ? _paymentFilter
             : null;
-        final normalizedQuery = _query.trim().toLowerCase();
-        final filtered = expenseRecords.where((record) {
+        final normalizedQuery = _query.toLowerCase();
+        final filtered = (_allPeriods ? searchRecords : records).where((
+          record,
+        ) {
           final matchesQuery =
+              _allPeriods ||
               normalizedQuery.isEmpty ||
               record.memo.toLowerCase().contains(normalizedQuery) ||
               (record.categoryName ?? '').toLowerCase().contains(
@@ -176,40 +220,52 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         final pageCount = (filtered.length / 10).ceil();
         _page = _page.clamp(0, pageCount == 0 ? 0 : pageCount - 1);
         final pageRecords = filtered.skip(_page * 10).take(10).toList();
+        final searching = _query.isNotEmpty;
+        final summary = searching
+            ? '검색 결과 ${filtered.length}건 · 지출 ${formatWon(netExpenseTotal(filtered))}'
+            : '검색 결과 ${filtered.length}건 · 월 전체 ${records.length}건';
+        final scheme = Theme.of(context).colorScheme;
 
         return CustomScrollView(
           key: ValueKey('transactions-${_month.year}-${_month.month}'),
           slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              sliver: SliverToBoxAdapter(
-                child: _PeriodNavigator(
-                  month: _month,
-                  onPrevious: () => _moveMonth(-1),
-                  onNext: () => _moveMonth(1),
+            if (!_allPeriods)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                sliver: SliverToBoxAdapter(
+                  child: _PeriodNavigator(
+                    month: _month,
+                    onPrevious: () => _moveMonth(-1),
+                    onNext: () => _moveMonth(1),
+                  ),
                 ),
               ),
-            ),
             SliverPadding(
+              key: const ValueKey('transaction-list-controls'),
               padding: const EdgeInsets.symmetric(horizontal: 16),
               sliver: SliverToBoxAdapter(
                 child: _ListControls(
                   key: ValueKey(_month),
-                  query: _query,
+                  searchController: _searchController,
+                  allPeriods: _allPeriods,
                   categories: categories,
                   categoryFilterId: effectiveCategory,
                   paymentNames: paymentNames,
                   paymentFilter: effectivePayment,
                   sort: _sort,
-                  onQueryChanged: (value) {
+                  onQueryChanged: _updateQuery,
+                  onScopeChanged: (value) {
+                    _searchDebounce?.cancel();
                     setState(() {
-                      _query = value;
+                      _allPeriods = value;
+                      _query = _searchController.text.trim();
                       _page = 0;
                     });
                   },
                   onCategoryChanged: (value) {
                     setState(() {
                       _categoryFilterId = value;
+                      _categoryFilterName = categories[value];
                       _page = 0;
                     });
                   },
@@ -228,61 +284,117 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                 ),
               ),
             ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              sliver: SliverToBoxAdapter(
-                child: Text(
-                  key: _listTopKey,
-                  '검색 결과 ${filtered.length}건 · 월 전체 ${expenseRecords.length}건',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            ),
-            if (pageRecords.isEmpty)
-              const SliverPadding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 120),
-                sliver: SliverToBoxAdapter(child: Text('조건에 맞는 지출 내역이 없어요.')),
+            if (search?.isLoading == true)
+              const SliverToBoxAdapter(
+                child: Center(child: CircularProgressIndicator()),
               )
-            else
-              SliverList.separated(
-                itemCount: pageRecords.length,
-                separatorBuilder: (context, index) =>
-                    const Divider(height: 1, indent: 72),
-                itemBuilder: (context, index) {
-                  final record = pageRecords[index];
-                  return TransactionListTile(
-                    record: record,
-                    onEdit: () => TransactionFormSheet.edit(context, record),
-                    onDelete: () => _confirmDelete(record),
-                  );
-                },
-              ),
-            if (pageCount > 0)
+            else if (search?.hasError == true)
+              SliverToBoxAdapter(
+                child: Center(
+                  child: OutlinedButton.icon(
+                    onPressed: () => ref.invalidate(
+                      allPeriodTransactionSearchProvider(_query),
+                    ),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('검색 결과 다시 불러오기'),
+                  ),
+                ),
+              )
+            else if (_allPeriods && !searching)
+              const SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('검색어를 입력해 주세요'),
+                ),
+              )
+            else ...[
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                 sliver: SliverToBoxAdapter(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      TextButton.icon(
-                        onPressed: _page > 0
-                            ? () => _changePage(_page - 1)
-                            : null,
-                        icon: const Icon(Icons.chevron_left),
-                        label: const Text('이전'),
-                      ),
-                      Text('${_page + 1} / $pageCount 페이지'),
-                      TextButton.icon(
-                        onPressed: _page + 1 < pageCount
-                            ? () => _changePage(_page + 1)
-                            : null,
-                        icon: const Icon(Icons.chevron_right),
-                        label: const Text('다음'),
-                      ),
-                    ],
+                  child: Semantics(
+                    key: _listTopKey,
+                    label: summary,
+                    excludeSemantics: true,
+                    child: Text(
+                      summary,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: scheme.onSurface),
+                    ),
                   ),
                 ),
               ),
+              if (pageRecords.isEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+                  sliver: SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(searching ? '검색 결과가 없어요' : '조건에 맞는 지출 내역이 없어요.'),
+                        if (searching && !_allPeriods)
+                          const Text('‘전체 기간에서 검색’을 켜서 찾아보세요.'),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                SliverList.separated(
+                  itemCount: pageRecords.length,
+                  separatorBuilder: (context, index) =>
+                      const Divider(height: 1, indent: 72),
+                  itemBuilder: (context, index) {
+                    final record = pageRecords[index];
+                    final tile = TransactionListTile(
+                      record: record,
+                      onEdit: () => TransactionFormSheet.edit(context, record),
+                      onDelete: () => _confirmDelete(record),
+                    );
+                    if (!_allPeriods) return tile;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                          child: Text(
+                            '${formatMonth(record.occurredAt)} ${record.occurredAt.day}일',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: scheme.onSurfaceVariant),
+                          ),
+                        ),
+                        tile,
+                      ],
+                    );
+                  },
+                ),
+              if (pageCount > 0)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
+                  sliver: SliverToBoxAdapter(
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        TextButton.icon(
+                          onPressed: _page > 0
+                              ? () => _changePage(_page - 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_left),
+                          label: const Text('이전'),
+                        ),
+                        Text('${_page + 1} / $pageCount 페이지'),
+                        TextButton.icon(
+                          onPressed: _page + 1 < pageCount
+                              ? () => _changePage(_page + 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                          label: const Text('다음'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ],
         );
       },
@@ -292,8 +404,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   void _moveMonth(int offset) {
     setState(() {
       _month = DateTime(_month.year, _month.month + offset);
-      _query = '';
+      _resetSearch();
       _categoryFilterId = null;
+      _categoryFilterName = null;
       _paymentFilter = null;
       _page = 0;
     });
@@ -363,26 +476,30 @@ class _PeriodNavigator extends StatelessWidget {
 
 class _ListControls extends StatelessWidget {
   const _ListControls({
-    required this.query,
+    required this.searchController,
+    required this.allPeriods,
     required this.categories,
     required this.categoryFilterId,
     required this.paymentNames,
     required this.paymentFilter,
     required this.sort,
     required this.onQueryChanged,
+    required this.onScopeChanged,
     required this.onCategoryChanged,
     required this.onPaymentChanged,
     required this.onSortChanged,
     super.key,
   });
 
-  final String query;
+  final TextEditingController searchController;
+  final bool allPeriods;
   final Map<int, String> categories;
   final int? categoryFilterId;
   final List<String> paymentNames;
   final String? paymentFilter;
   final _TransactionSort sort;
   final ValueChanged<String> onQueryChanged;
+  final ValueChanged<bool> onScopeChanged;
   final ValueChanged<int?> onCategoryChanged;
   final ValueChanged<String?> onPaymentChanged;
   final ValueChanged<_TransactionSort> onSortChanged;
@@ -392,7 +509,7 @@ class _ListControls extends StatelessWidget {
     return Column(
       children: [
         TextFormField(
-          initialValue: query,
+          controller: searchController,
           onChanged: onQueryChanged,
           textInputAction: TextInputAction.search,
           decoration: const InputDecoration(
@@ -401,11 +518,26 @@ class _ListControls extends StatelessWidget {
             prefixIcon: Icon(Icons.search),
           ),
         ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: MergeSemantics(
+            child: FilterChip(
+              label: Semantics(
+                label: '전체 기간에서 검색',
+                excludeSemantics: true,
+                child: const Text('전체 기간에서 검색'),
+              ),
+              selected: allPeriods,
+              onSelected: onScopeChanged,
+            ),
+          ),
+        ),
         const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
               child: DropdownButtonFormField<int?>(
+                key: ValueKey(categoryFilterId),
                 initialValue: categoryFilterId,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: '카테고리'),
@@ -423,6 +555,7 @@ class _ListControls extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: DropdownButtonFormField<String?>(
+                key: ValueKey(paymentFilter),
                 initialValue: paymentFilter,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: '결제수단'),

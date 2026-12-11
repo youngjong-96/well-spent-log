@@ -35,6 +35,76 @@ void main() {
   });
 
   test(
+    'search scopes net totals and matches literal text across joined fields',
+    () async {
+      await repository.addCategory(name: '기록 50%_!', colorHex: '#123456');
+      await repository.savePaymentMethod(name: 'Search Card');
+      final categories = await repository.listCategories();
+      final taggedCategory = categories.singleWhere(
+        (c) => c.name == '기록 50%_!',
+      );
+      final method = (await repository.listPaymentMethods()).singleWhere(
+        (method) => method.name == 'Search Card',
+      );
+      final month = DateTime(2025, 2);
+      final previousMonth = DateTime(2025, 1);
+      Future<int> add(
+        DateTime date,
+        int amount,
+        String memo, {
+        bool tagged = true,
+        RecordType type = RecordType.expense,
+      }) => repository.addTransaction(
+        TransactionDraft(
+          type: type,
+          occurredAt: date,
+          amount: amount,
+          memo: memo,
+          categoryId: tagged ? taggedCategory.id : categories.first.id,
+          paymentMethodId: method.id,
+        ),
+      );
+
+      final expense = await add(month, 1000, '점심');
+      final refund = await add(month, 250, '환불', type: RecordType.refund);
+      final earlier = await add(previousMonth, 300, '기록 50%_!', tagged: false);
+      final wildcardLookalike = await add(
+        month,
+        900,
+        '기록 50ab!',
+        tagged: false,
+      );
+      final deleted = await add(month, 600, '삭제');
+      await repository.softDeleteTransaction(deleted);
+
+      final monthly = await repository.searchTransactions(
+        ' 50%_! ',
+        start: month,
+        endExclusive: DateTime(2025, 3),
+      );
+      expect(
+        monthly.map((record) => record.id),
+        unorderedEquals([expense, refund]),
+      );
+      expect(netExpenseTotal(monthly), 750);
+
+      final all = await repository.searchTransactions('50%_!');
+      expect(
+        all.map((record) => record.id),
+        unorderedEquals([expense, refund, earlier]),
+      );
+      expect(netExpenseTotal(all), 1050);
+      expect(
+        (await repository.searchTransactions(
+          'sEaRcH cArD',
+        )).map((record) => record.id),
+        unorderedEquals([expense, refund, earlier, wildcardLookalike]),
+      );
+      expect(await repository.searchTransactions('없는 검색어'), isEmpty);
+    },
+  );
+
+  test(
     'lists only deleted transactions in deletion order and restores them',
     () async {
       final category = (await repository.listCategories()).first;
