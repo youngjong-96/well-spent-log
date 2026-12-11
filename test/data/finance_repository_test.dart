@@ -293,12 +293,17 @@ void main() {
       );
     }
 
-    final report = await repository.getReport(DateTime(2026, 7));
+    final report = await repository.getReport(
+      DateTime(2026, 7),
+      today: DateTime(2026, 8),
+    );
 
     expect(report.period.startDate, DateTime(2026, 7));
     expect(report.period.endDate, DateTime(2026, 7, 31));
     expect(report.totalExpense, 10000);
+    expect(report.comparisonExpense, 10000);
     expect(report.previousMonthExpense, 2000);
+    expect(report.previousComparisonEndDay, isNull);
     expect(report.transactions.map((item) => item.amount), [7000, 3000]);
     expect(
       report.dailyAmounts.map((item) => item.date),
@@ -308,5 +313,41 @@ void main() {
       report.dailyAmounts.map((item) => item.date),
       isNot(contains(DateTime(2026, 8, 20))),
     );
+  });
+
+  test('이번 달 비교는 양쪽 마감일까지 환불과 삭제를 반영한다', () async {
+    final category = (await repository.listCategories()).first;
+    final method = (await repository.listPaymentMethods()).first;
+    final today = DateTime(2028, 3, 15, 9);
+    for (final month in [2, 3]) {
+      for (final (day, hour, amount, type, deleted) in [
+        (1, 0, 1000, RecordType.expense, false),
+        (15, 23, 200, RecordType.expense, false),
+        (15, 23, 100, RecordType.refund, false),
+        (15, 23, 600, RecordType.expense, true),
+        (16, 0, 900, RecordType.expense, false),
+      ]) {
+        final id = await repository.addTransaction(
+          TransactionDraft(
+            type: type,
+            occurredAt: DateTime(2028, month, day, hour),
+            amount: amount,
+            categoryId: category.id,
+            paymentMethodId: method.id,
+          ),
+        );
+        if (deleted) await repository.softDeleteTransaction(id);
+      }
+    }
+
+    final report = await repository.getReport(DateTime(2028, 3), today: today);
+    expect(report.totalExpense, 2000);
+    expect(report.comparisonExpense, 1100);
+    expect(report.previousMonthExpense, 1100);
+    expect(report.previousComparisonEndDay, 15);
+
+    final future = await repository.getReport(DateTime(2028, 4), today: today);
+    expect(future.comparisonExpense, isNull);
+    expect(future.previousMonthExpense, 0);
   });
 }

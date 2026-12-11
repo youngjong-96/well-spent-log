@@ -386,9 +386,14 @@ class _InsightCards extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final previous = data.previousMonthExpense;
-    final difference = data.totalExpense - previous;
+    final comparedExpense = data.comparisonExpense;
+    final previousEndDay = data.previousComparisonEndDay;
+    final difference = (comparedExpense ?? 0) - previous;
+    final noPreviousExpense = previousEndDay == null
+        ? '전월 지출 없음'
+        : '지난달 같은 기간 지출 없음';
     final comparison = previous == 0
-        ? (data.totalExpense == 0 ? '변화 없음' : '전월 지출 없음')
+        ? (comparedExpense == 0 ? '변화 없음' : noPreviousExpense)
         : '${((difference.abs() / previous.abs()) * 100).round()}% '
               '${difference >= 0 ? '증가' : '감소'}';
     final now = DateTime.now();
@@ -411,9 +416,14 @@ class _InsightCards extends StatelessWidget {
       children: [
         _InsightCard(
           icon: Icons.compare_arrows,
-          label: '전월 대비',
-          value: comparison,
-          description: formatWon(difference, signed: true),
+          label: previousEndDay == null ? '전월 대비' : '지난달 같은 기간 대비',
+          value: comparedExpense == null ? '아직 시작하지 않은 달이에요' : comparison,
+          description: comparedExpense == null
+              ? null
+              : formatWon(difference, signed: true),
+          caption: previousEndDay == null
+              ? null
+              : '지난달 1일~$previousEndDay일과 비교해요',
         ),
         const SizedBox(height: 8),
         _InsightCard(
@@ -444,12 +454,14 @@ class _InsightCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.description,
+    this.caption,
   });
 
   final IconData icon;
   final String label;
   final String value;
-  final String description;
+  final String? description;
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
@@ -476,17 +488,21 @@ class _InsightCard extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+                if (caption case final text?)
+                  Text(text, style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              description,
-              textAlign: TextAlign.end,
-              style: Theme.of(context).textTheme.bodySmall,
+          if (description case final text?) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                text,
+                textAlign: TextAlign.end,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

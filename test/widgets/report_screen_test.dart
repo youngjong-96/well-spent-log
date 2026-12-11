@@ -59,7 +59,9 @@ void main() {
     );
     final report = ReportSummary(
       totalExpense: 30000,
+      comparisonExpense: 30000,
       previousMonthExpense: 20000,
+      previousComparisonEndDay: 28,
       remainingBudget: 70000,
       period: BudgetPeriodRange(
         startDate: month,
@@ -87,7 +89,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('전월 대비'), findsOneWidget);
+    expect(find.text('지난달 같은 기간 대비'), findsOneWidget);
+    expect(find.text('지난달 1일~28일과 비교해요'), findsOneWidget);
+    expect(find.text('50% 증가'), findsOneWidget);
     expect(find.text('하루 평균 지출'), findsOneWidget);
     expect(find.text('가장 큰 지출'), findsOneWidget);
     expect(find.text('병원'), findsWidgets);
@@ -114,6 +118,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('비교할 지출이 없거나 미래의 달이면 기간에 맞게 안내한다', (tester) async {
+    tester.view.physicalSize = const Size(430, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final now = DateTime.now();
+    final currentMonth = DateTime(now.year, now.month);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          reportProvider.overrideWith(
+            (ref, month) async => ReportSummary(
+              totalExpense: 500,
+              comparisonExpense: month.isAfter(currentMonth) ? null : 500,
+              previousMonthExpense: 0,
+              previousComparisonEndDay: month == currentMonth ? 1 : null,
+              remainingBudget: 0,
+              period: BudgetPeriodRange(
+                startDate: month,
+                endDate: DateTime(month.year, month.month + 1, 0),
+              ),
+              budgetUsages: const [],
+              dailyAmounts: const [],
+              paymentMethodAmounts: const [],
+              transactions: const [],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const Scaffold(body: ReportScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('지난달 같은 기간 지출 없음'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('이전 기간'));
+    await tester.pumpAndSettle();
+    expect(find.text('전월 지출 없음'), findsOneWidget);
+
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('다음 기간'));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('아직 시작하지 않은 달이에요'), findsOneWidget);
+    expect(find.text('전월 지출 없음'), findsNothing);
+  });
+
   for (final (width, scale) in [
     for (final width in [320.0, 360.0, 384.0])
       for (final scale in [1.0, 1.3, 1.5]) (width, scale),
@@ -133,6 +187,7 @@ void main() {
             reportProvider.overrideWith(
               (ref, month) async => ReportSummary(
                 totalExpense: 0,
+                comparisonExpense: 0,
                 previousMonthExpense: 0,
                 remainingBudget: 0,
                 period: BudgetPeriodRange(
@@ -272,6 +327,7 @@ void main() {
           reportProvider.overrideWith(
             (ref, month) async => ReportSummary(
               totalExpense: 50,
+              comparisonExpense: 50,
               previousMonthExpense: -50,
               remainingBudget: 0,
               period: BudgetPeriodRange(
@@ -298,6 +354,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('이전 기간'));
+    await tester.pumpAndSettle();
+    expect(find.text('전월 대비'), findsOneWidget);
+    expect(find.text('지난달 같은 기간 대비'), findsNothing);
     expect(find.text('200% 증가'), findsOneWidget);
     await tester.tap(find.text('차트 보기'));
     await tester.pumpAndSettle();
