@@ -8,6 +8,7 @@ import '../features/lock/lock_gate.dart';
 import '../features/manage/payment_methods_screen.dart';
 import '../features/manage/backup_screen.dart';
 import '../features/manage/category_budget_screen.dart';
+import '../features/manage/recently_deleted_screen.dart';
 import '../features/manage/security_screen.dart';
 import '../features/manage/templates_screen.dart';
 import 'theme/app_theme.dart';
@@ -31,6 +32,10 @@ final _router = GoRouter(
     GoRoute(
       path: '/manage/backup',
       builder: (context, state) => const BackupScreen(),
+    ),
+    GoRoute(
+      path: '/manage/recently-deleted',
+      builder: (context, state) => const RecentlyDeletedScreen(),
     ),
     GoRoute(
       path: '/manage/security',

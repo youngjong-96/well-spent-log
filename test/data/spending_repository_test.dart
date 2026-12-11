@@ -396,6 +396,7 @@ void main() {
       final csv = await (await backup.createCsvExport()).readAsString();
       expect(csv, contains('네이버페이'));
       expect(csv, contains('환불'));
+      expect(csv, isNot(contains('5000')));
       expect(csv, isNot(contains('계좌')));
       await repository.addTransaction(draft(999));
       await backup.restoreJson(json);

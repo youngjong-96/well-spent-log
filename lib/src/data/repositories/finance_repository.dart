@@ -219,6 +219,16 @@ class FinanceRepository {
     return rows.map(TransactionRecord.fromMap).toList();
   }
 
+  Future<List<TransactionRecord>> listDeletedTransactions() async {
+    final db = await _database.database;
+    final rows = await db.rawQuery('''
+      $_transactionSelect
+      WHERE t.deleted_at IS NOT NULL
+      ORDER BY t.deleted_at DESC, t.id DESC
+      ''');
+    return rows.map(TransactionRecord.fromMap).toList();
+  }
+
   void _validateDraft(TransactionDraft draft) {
     if (draft.amount <= 0 ||
         draft.categoryId == null ||

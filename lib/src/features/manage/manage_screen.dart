@@ -63,6 +63,12 @@ class ManageScreen extends StatelessWidget {
               subtitle: '자주 쓰는 지출 저장',
               route: '/manage/templates',
             ),
+            _ManageTile(
+              icon: Icons.restore_from_trash_outlined,
+              title: '최근 삭제한 내역',
+              subtitle: '삭제한 내역을 다시 복원할 수 있어요',
+              route: '/manage/recently-deleted',
+            ),
             const Divider(height: 32),
             const _SectionLabel('데이터와 보안'),
             _ManageTile(

@@ -8,7 +8,7 @@ import '../features/report/report_screen.dart';
 import '../features/transaction/transaction_form_sheet.dart';
 import '../features/transactions/transactions_screen.dart';
 import '../shared/widgets/quick_entry_fab.dart';
-import '../shared/widgets/undo_snack_bar.dart';
+import '../shared/widgets/transaction_undo_flow.dart';
 import '../features/onboarding/onboarding_screen.dart';
 import '../features/onboarding/coach_mark.dart';
 
@@ -203,38 +203,20 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (!context.mounted || transactionId == null) {
       return;
     }
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        buildUndoSnackBar(
-          content: const Text('저장했어요'),
-          action: SnackBarAction(
-            label: '저장 취소',
-            onPressed: () => _undoCreatedTransaction(transactionId),
-          ),
-        ),
-      );
-  }
-
-  Future<void> _undoCreatedTransaction(int transactionId) async {
-    try {
-      await ref
-          .read(financeRepositoryProvider)
-          .softDeleteTransaction(transactionId);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('저장을 취소하지 못했어요.'),
-            action: SnackBarAction(
-              label: '다시 시도',
-              onPressed: () => _undoCreatedTransaction(transactionId),
-            ),
-          ),
-        );
-    }
+    final flow = TransactionUndoFlow(
+      ScaffoldMessenger.of(context),
+      isActive: () => mounted,
+    );
+    flow.showUndo(
+      message: '저장했어요',
+      label: '저장 취소',
+      onUndo: () => flow.run(
+        operation: () => ref
+            .read(financeRepositoryProvider)
+            .softDeleteTransaction(transactionId),
+        failureMessage: '저장을 취소하지 못했어요.',
+      ),
+    );
   }
 }
 

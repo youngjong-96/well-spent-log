@@ -5,7 +5,7 @@ import '../../application/providers.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
-import '../../shared/widgets/undo_snack_bar.dart';
+import '../../shared/widgets/transaction_undo_flow.dart';
 import '../calendar/calendar_screen.dart';
 import '../transaction/transaction_form_sheet.dart';
 
@@ -312,79 +312,13 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     });
   }
 
-  Future<void> _confirmDelete(TransactionRecord record) async {
-    final confirmed = await showDialog<bool>(
+  Future<void> _confirmDelete(TransactionRecord record) {
+    final repository = ref.read(financeRepositoryProvider);
+    return confirmTransactionDeletion(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('삭제할까요?'),
-        content: const Text('삭제한 내역은 2개월 동안 되돌릴 수 있습니다.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('삭제'),
-          ),
-        ],
-      ),
+      delete: () => repository.softDeleteTransaction(record.id),
+      restore: () => repository.restoreTransaction(record.id),
     );
-    if (confirmed != true || !mounted) return;
-    await _deleteRecord(record);
-  }
-
-  Future<void> _deleteRecord(TransactionRecord record) async {
-    try {
-      await ref
-          .read(financeRepositoryProvider)
-          .softDeleteTransaction(record.id);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('삭제하지 못했어요.'),
-            action: SnackBarAction(
-              label: '다시 시도',
-              onPressed: () => _deleteRecord(record),
-            ),
-          ),
-        );
-      return;
-    }
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        buildUndoSnackBar(
-          content: const Text('삭제했어요'),
-          action: SnackBarAction(
-            label: '되돌리기',
-            onPressed: () => _restoreRecord(record),
-          ),
-        ),
-      );
-  }
-
-  Future<void> _restoreRecord(TransactionRecord record) async {
-    try {
-      await ref.read(financeRepositoryProvider).restoreTransaction(record.id);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('내역을 되돌리지 못했어요.'),
-            action: SnackBarAction(
-              label: '다시 시도',
-              onPressed: () => _restoreRecord(record),
-            ),
-          ),
-        );
-    }
   }
 }
 

@@ -35,6 +35,90 @@ void main() {
   });
 
   test(
+    'lists only deleted transactions in deletion order and restores them',
+    () async {
+      final category = (await repository.listCategories()).first;
+      await repository.savePaymentMethod(name: 'Deleted transaction payment');
+      final method = (await repository.listPaymentMethods()).last;
+      final now = DateTime.now();
+
+      Future<int> add(DateTime date) => repository.addTransaction(
+        TransactionDraft(
+          type: RecordType.expense,
+          occurredAt: date,
+          amount: 1000,
+          categoryId: category.id,
+          paymentMethodId: method.id,
+        ),
+      );
+
+      expect(await repository.listDeletedTransactions(), isEmpty);
+      final active = await add(now);
+      final olderDeletion = await add(now);
+      final newerDeletion = await add(DateTime(now.year, now.month));
+      final tiedDeletion = await add(now);
+      await repository.softDeleteTransaction(olderDeletion);
+      await repository.softDeleteTransaction(newerDeletion);
+      await repository.softDeleteTransaction(tiedDeletion);
+      final db = await database.database;
+      await db.update(
+        'transactions',
+        {
+          'deleted_at': now
+              .subtract(const Duration(hours: 1))
+              .toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [olderDeletion],
+      );
+      await db.update(
+        'transactions',
+        {'deleted_at': now.toIso8601String()},
+        where: 'id IN (?, ?)',
+        whereArgs: [newerDeletion, tiedDeletion],
+      );
+      await repository.removeCategory(category.id);
+      await repository.removePaymentMethod(method.id);
+
+      final deleted = await repository.listDeletedTransactions();
+      expect(deleted.map((record) => record.id), [
+        tiedDeletion,
+        newerDeletion,
+        olderDeletion,
+      ]);
+      expect(deleted.first.categoryName, category.name);
+      expect(deleted.first.categoryColorHex, category.colorHex);
+      expect(deleted.first.paymentMethodName, method.name);
+      expect((await repository.listTransactions()).single.id, active);
+      expect((await repository.getReport(now)).totalExpense, 1000);
+      expect(
+        (await repository.getHomeSummary(now)).monthlyExpense.amount,
+        1000,
+      );
+
+      await repository.restoreTransaction(newerDeletion);
+      expect(
+        (await repository.listDeletedTransactions()).map((record) => record.id),
+        [tiedDeletion, olderDeletion],
+      );
+      final restored = (await repository.listTransactions()).singleWhere(
+        (record) => record.id == newerDeletion,
+      );
+      expect(restored.deletedAt, isNull);
+      expect(restored.categoryName, category.name);
+      expect(restored.paymentMethodName, method.name);
+      expect(
+        (await repository.listCategories()).map((item) => item.id),
+        isNot(contains(category.id)),
+      );
+      expect(
+        (await repository.listPaymentMethods()).map((item) => item.id),
+        isNot(contains(method.id)),
+      );
+    },
+  );
+
+  test(
     'rejects normalized duplicate active names on create and rename',
     () async {
       await repository.addCategory(name: ' Travel ', colorHex: '#123456');

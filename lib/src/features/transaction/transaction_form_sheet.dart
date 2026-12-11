@@ -8,7 +8,7 @@ import '../../domain/models/payment_method.dart';
 import '../../domain/models/transaction_draft.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
-import '../../shared/widgets/undo_snack_bar.dart';
+import '../../shared/widgets/transaction_undo_flow.dart';
 import '../onboarding/first_record_tour.dart';
 import '../onboarding/onboarding_style.dart';
 
@@ -39,67 +39,32 @@ class TransactionFormSheet extends ConsumerStatefulWidget {
       builder: (_) => TransactionFormSheet(record: record),
     );
     if (context.mounted && transactionId != null) {
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          buildUndoSnackBar(
-            content: const Text('수정했어요'),
-            action: SnackBarAction(
-              label: '되돌리기',
-              onPressed: () => _restoreBeforeEdit(
-                container: container,
-                messenger: messenger,
-                record: record,
+      final flow = TransactionUndoFlow(messenger);
+      flow.showUndo(
+        message: '수정했어요',
+        label: '되돌리기',
+        onUndo: () => flow.run(
+          operation: () => container
+              .read(financeRepositoryProvider)
+              .updateTransaction(
+                record.id,
+                TransactionDraft(
+                  type: record.type,
+                  occurredAt: record.occurredAt,
+                  amount: record.amount,
+                  categoryId: record.categoryId,
+                  paymentMethodId: record.paymentMethodId,
+                  memo: record.memo,
+                  refundedExpenseId: record.refundedExpenseId,
+                ),
               ),
-            ),
-          ),
-        );
+          failureMessage: '수정을 되돌리지 못했어요.',
+          onSuccess: () =>
+              flow.show(const SnackBar(content: Text('수정 전 내용으로 되돌렸어요'))),
+        ),
+      );
     }
     return transactionId;
-  }
-
-  static Future<void> _restoreBeforeEdit({
-    required ProviderContainer container,
-    required ScaffoldMessengerState messenger,
-    required TransactionRecord record,
-  }) async {
-    try {
-      await container
-          .read(financeRepositoryProvider)
-          .updateTransaction(
-            record.id,
-            TransactionDraft(
-              type: record.type,
-              occurredAt: record.occurredAt,
-              amount: record.amount,
-              categoryId: record.categoryId,
-              paymentMethodId: record.paymentMethodId,
-              memo: record.memo,
-              refundedExpenseId: record.refundedExpenseId,
-            ),
-          );
-      if (!messenger.mounted) return;
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('수정 전 내용으로 되돌렸어요')));
-    } catch (_) {
-      if (!messenger.mounted) return;
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('수정을 되돌리지 못했어요.'),
-            action: SnackBarAction(
-              label: '다시 시도',
-              onPressed: () => _restoreBeforeEdit(
-                container: container,
-                messenger: messenger,
-                record: record,
-              ),
-            ),
-          ),
-        );
-    }
   }
 
   @override
