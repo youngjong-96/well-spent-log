@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../application/providers.dart';
 import '../../domain/models/budget_usage.dart';
 import '../../domain/models/transaction_record.dart';
+import '../../domain/usecases/calculate_daily_allowance.dart';
 import '../../shared/category_icon.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/budget_progress_tile.dart';
@@ -12,9 +13,14 @@ import '../../shared/widgets/undo_snack_bar.dart';
 import '../transaction/transaction_form_sheet.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({this.onOpenCategoryDetails, super.key});
+  const HomeScreen({
+    this.onOpenCategoryDetails,
+    this.now = DateTime.now,
+    super.key,
+  });
 
   final ValueChanged<int>? onOpenCategoryDetails;
+  final DateTime Function() now;
 
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
@@ -43,6 +49,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           final totalBudget = data.budgetUsages.fold<int>(
             0,
             (sum, usage) => sum + usage.budgetAmount.amount,
+          );
+          final today = widget.now();
+          final allowance = calculateDailyAllowance(
+            month: data.month,
+            today: today,
+            totalBudget: totalBudget,
+            spent: data.monthlyExpense.amount,
           );
           return CustomScrollView(
             physics: const AlwaysScrollableScrollPhysics(),
@@ -73,10 +86,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
               ),
+              if (allowance != null)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  sliver: SliverToBoxAdapter(
+                    child: _DailyAllowanceCard(allowance: allowance),
+                  ),
+                ),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                 sliver: SliverToBoxAdapter(
-                  child: _MonthProgressCard(month: data.month),
+                  child: _MonthProgressCard(month: data.month, now: today),
                 ),
               ),
               SliverPadding(
@@ -520,15 +540,80 @@ class _BudgetMetric extends StatelessWidget {
   }
 }
 
+class _DailyAllowanceCard extends StatelessWidget {
+  const _DailyAllowanceCard({required this.allowance});
+
+  final DailyAllowance allowance;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final caution =
+        allowance.pace == BudgetPace.fast ||
+        allowance.pace == BudgetPace.depleted;
+    final foreground = caution ? scheme.onErrorContainer : scheme.onSurface;
+    final dailyAmount = allowance.dailyAmount;
+    final headline = dailyAmount == null
+        ? null
+        : '오늘부터 하루 ${formatWon(dailyAmount)} 쓸 수 있어요';
+    final remaining = formatWon(allowance.remainingBudget);
+    final days = allowance.remainingDays;
+
+    return Semantics(
+      container: true,
+      excludeSemantics: true,
+      label: headline == null
+          ? allowance.message
+          : '$headline. 남은 예산 $remaining을 남은 $days일로 나눈 금액이에요. '
+                '${allowance.message}',
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: caution ? scheme.errorContainer : scheme.surfaceContainerLow,
+          border: Border.all(
+            color: caution ? scheme.error : scheme.outlineVariant,
+          ),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (headline != null) ...[
+              Text(
+                headline,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: foreground,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '남은 예산 $remaining ÷ 남은 $days일',
+                style: theme.textTheme.bodySmall?.copyWith(color: foreground),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Text(
+              allowance.message,
+              style: theme.textTheme.bodyMedium?.copyWith(color: foreground),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _MonthProgressCard extends StatelessWidget {
-  const _MonthProgressCard({required this.month});
+  const _MonthProgressCard({required this.month, required this.now});
 
   final DateTime month;
+  final DateTime now;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final now = DateTime.now();
     final selectedMonth = DateTime(month.year, month.month);
     final currentMonth = DateTime(now.year, now.month);
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;

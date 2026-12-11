@@ -15,6 +15,131 @@ import 'package:well_spent_log/src/shared/widgets/transaction_list_tile.dart';
 void main() {
   setUpAll(() => initializeDateFormatting('ko_KR'));
 
+  final today = DateTime(2026, 4, 15);
+  final currentMonth = DateTime(2026, 4);
+  const allowanceHeadline = '오늘부터 하루 12,300원 쓸 수 있어요';
+
+  Future<void> pumpAllowance(
+    WidgetTester tester, {
+    required DateTime month,
+    int totalBudget = 400000,
+    int spent = 203200,
+    ThemeData? theme,
+    double textScale = 1,
+  }) async {
+    final summary = HomeSummary(
+      monthlyExpense: Money(spent),
+      month: month,
+      budgetUsages: [
+        for (final id in [1, 2])
+          BudgetUsage(
+            categoryId: id,
+            categoryName: '식비',
+            spentAmount: Money.zero,
+            budgetAmount: Money(totalBudget ~/ 2),
+            colorHex: '#84B6E2',
+          ),
+      ],
+      period: BudgetPeriodRange(
+        startDate: month,
+        endDate: DateTime(month.year, month.month + 1, 0),
+      ),
+      monthlyTransactions: const [],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [homeSummaryProvider.overrideWith((ref) async => summary)],
+        child: MaterialApp(
+          theme: theme ?? AppTheme.light,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: Scaffold(body: HomeScreen(now: () => today)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('shows the daily amount, calculation and pace for this month', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await pumpAllowance(tester, month: currentMonth);
+    expect(find.text(allowanceHeadline), findsOneWidget);
+    expect(find.text('남은 예산 196,800원 ÷ 남은 16일'), findsOneWidget);
+    expect(find.text('예산 안에서 잘 지내고 있어요.'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        '$allowanceHeadline. 남은 예산 196,800원을 남은 16일로 나눈 금액이에요. '
+        '예산 안에서 잘 지내고 있어요.',
+      ),
+      findsOneWidget,
+    );
+    semantics.dispose();
+  });
+
+  for (final month in [DateTime(2026, 3), DateTime(2026, 5)]) {
+    testWidgets('hides the daily allowance for month ${month.month}', (
+      tester,
+    ) async {
+      await pumpAllowance(tester, month: month);
+      expect(find.textContaining('오늘부터 하루'), findsNothing);
+      expect(find.text('예산 안에서 잘 지내고 있어요.'), findsNothing);
+    });
+  }
+
+  testWidgets('hides the daily allowance when there is no budget', (
+    tester,
+  ) async {
+    await pumpAllowance(tester, month: currentMonth, totalBudget: 0);
+    expect(find.textContaining('오늘부터 하루'), findsNothing);
+    expect(find.textContaining('천천히 가볼까요?'), findsNothing);
+  });
+
+  testWidgets('shows a supportive caution when spending exceeds the budget', (
+    tester,
+  ) async {
+    await pumpAllowance(tester, month: currentMonth, spent: 412300);
+    expect(
+      find.text('이번 달 예산을 12,300원 넘었어요. 남은 16일은 천천히 가볼까요?'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('오늘부터 하루'), findsNothing);
+  });
+
+  for (final theme in [AppTheme.light, AppTheme.dark]) {
+    testWidgets('wraps allowance and caution at 1.5 in ${theme.brightness}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpAllowance(
+        tester,
+        month: currentMonth,
+        spent: 250000,
+        theme: theme,
+        textScale: 1.5,
+      );
+      final headline = find.text('오늘부터 하루 9,375원 쓸 수 있어요');
+      final caution = find.textContaining('지출이 조금 빨라요');
+      expect(headline, findsOneWidget);
+      expect(caution, findsOneWidget);
+      expect(tester.getSize(headline).height, greaterThan(30));
+      expect(tester.getSize(caution).height, greaterThan(30));
+      expect(
+        tester.widget<Text>(caution).style?.color,
+        theme.colorScheme.onErrorContainer,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final brightness in Brightness.values) {
     for (final hex in [
       '#D8E8F5',
@@ -147,7 +272,7 @@ void main() {
     expect(find.text('100,000원'), findsOneWidget);
     expect(find.text('35% 사용'), findsOneWidget);
     expect(find.text('이번 달 진행률'), findsOneWidget);
-    expect(find.textContaining('오늘'), findsOneWidget);
+    expect(find.text('${now.day}일 오늘'), findsOneWidget);
     expect(find.text('이번 달 지출 내역'), findsNothing);
     expect(find.byType(TransactionListTile), findsNothing);
     expect(find.text('30%'), findsOneWidget);
