@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../domain/models/transaction_record.dart';
-import '../category_icon.dart';
 import '../formatters.dart';
+import 'category_icon_badge.dart';
 
 class TransactionListTile extends StatelessWidget {
   const TransactionListTile({
@@ -20,39 +20,17 @@ class TransactionListTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final amountColor = scheme.onSurface;
-    final categoryColor = record.categoryColorHex == null
-        ? scheme.secondary
-        : Theme.of(context).brightness == Brightness.dark
-        ? scheme.primary
-        : colorFromHex(record.categoryColorHex!);
-    final iconBackground = categoryColor.withValues(alpha: 0.12);
     return ListTile(
       minTileHeight: 64,
       onTap: onEdit,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      leading: Container(
-        width: 40,
-        height: 40,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: iconBackground,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(
-          switch (record.type) {
-            RecordType.expense => categoryIconFor(record.categoryName),
-            RecordType.refund => Icons.replay_outlined,
-          },
-          color: visibleForeground(
-            categoryColor,
-            Color.alphaBlend(
-              iconBackground,
-              Theme.of(context).scaffoldBackgroundColor,
-            ),
-            scheme.secondary,
-          ),
-          semanticLabel: record.type.label,
-        ),
+      leading: CategoryIconBadge(
+        name: record.categoryName,
+        colorHex: record.categoryColorHex,
+        iconOverride: record.type == RecordType.refund
+            ? Icons.replay_outlined
+            : null,
+        semanticLabel: record.type.label,
       ),
       title: Text(
         record.memo.isEmpty

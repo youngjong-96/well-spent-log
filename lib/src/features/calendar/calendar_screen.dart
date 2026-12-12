@@ -5,6 +5,7 @@ import '../../application/providers.dart';
 import '../../domain/usecases/calculate_weekly_totals.dart';
 import '../transaction/transaction_form_sheet.dart';
 import '../../domain/models/transaction_record.dart';
+import '../../shared/category_palette.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/month_picker_sheet.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
@@ -267,8 +268,18 @@ class _MonthCalendar extends StatelessWidget {
               (sum, record) => sum - record.signedAmount,
             );
             final colors = dayRecords
-                .where((record) => record.categoryColorHex != null)
-                .map((record) => record.categoryColorHex!)
+                .where(
+                  (record) =>
+                      record.categoryName != null ||
+                      record.categoryColorHex != null,
+                )
+                .map(
+                  (record) => categoryBadgeColors(
+                    name: record.categoryName,
+                    colorHex: record.categoryColorHex,
+                    brightness: Theme.of(context).brightness,
+                  ).foreground,
+                )
                 .toSet()
                 .take(3)
                 .toList();
@@ -336,7 +347,7 @@ class _MonthCalendar extends StatelessWidget {
                               margin: const EdgeInsets.symmetric(horizontal: 1),
                               decoration: BoxDecoration(
                                 color: visibleForeground(
-                                  colorFromHex(color),
+                                  color,
                                   selected
                                       ? Theme.of(
                                           context,

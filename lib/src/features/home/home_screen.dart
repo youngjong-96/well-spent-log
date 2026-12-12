@@ -5,8 +5,8 @@ import '../../application/providers.dart';
 import '../../domain/models/budget_usage.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../domain/usecases/calculate_daily_allowance.dart';
-import '../../shared/category_icon.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/category_icon_badge.dart';
 import '../../shared/widgets/budget_progress_tile.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
 import '../../shared/widgets/transaction_undo_flow.dart';
@@ -699,18 +699,9 @@ class _BudgetCategoryCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerLow,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      categoryIconFor(usage.categoryName),
-                      color: scheme.secondary,
-                      size: 22,
-                    ),
+                  CategoryIconBadge(
+                    name: usage.categoryName,
+                    colorHex: usage.colorHex,
                   ),
                   const SizedBox(width: 9),
                   Expanded(

@@ -10,6 +10,7 @@ import '../../domain/models/payment_method.dart';
 import '../../domain/models/transaction_draft.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/category_icon_badge.dart';
 import '../../shared/widgets/transaction_undo_flow.dart';
 import '../onboarding/first_record_tour.dart';
 import '../onboarding/onboarding_style.dart';
@@ -461,16 +462,28 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
                                   initialValue: _categoryId,
                                   decoration: const InputDecoration(
                                     labelText: '카테고리',
-                                    prefixIcon: Icon(Icons.category_outlined),
                                   ),
                                   items: [
                                     for (final category in options.categories)
                                       DropdownMenuItem(
                                         value: category.id,
-                                        child: Text(
-                                          category.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        child: Row(
+                                          children: [
+                                            CategoryIconBadge(
+                                              name: category.name,
+                                              colorHex: category.colorHex,
+                                              size: 28,
+                                              radius: 8,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                category.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
                                   ],

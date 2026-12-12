@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../application/providers.dart';
-import '../../shared/formatters.dart';
+import '../../shared/widgets/category_icon_badge.dart';
 import '../onboarding/onboarding_screen.dart';
 
 class ManageScreen extends StatelessWidget {
@@ -258,7 +258,6 @@ class _CategoryAlertsScreenState extends ConsumerState<_CategoryAlertsScreen> {
   @override
   Widget build(BuildContext context) {
     final categories = ref.watch(categoriesProvider);
-    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('카테고리별 알림')),
       body: categories.when(
@@ -295,13 +294,10 @@ class _CategoryAlertsScreenState extends ConsumerState<_CategoryAlertsScreen> {
             ),
             for (final category in items)
               SwitchListTile(
-                secondary: CircleAvatar(
-                  radius: 9,
-                  backgroundColor: visibleForeground(
-                    colorFromHex(category.colorHex),
-                    theme.scaffoldBackgroundColor,
-                    theme.colorScheme.primary,
-                  ),
+                secondary: CategoryIconBadge(
+                  name: category.name,
+                  colorHex: category.colorHex,
+                  size: 28,
                 ),
                 title: Text(category.name),
                 value: category.alertsEnabled,

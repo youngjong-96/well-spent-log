@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../application/providers.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/category_icon_badge.dart';
 import '../../shared/widgets/transaction_undo_flow.dart';
 
 final _deletedTransactionsProvider =
@@ -125,13 +126,13 @@ class _DeletedTransactionRow extends StatelessWidget {
                 Text(date),
                 Row(
                   children: [
-                    CircleAvatar(
-                      radius: 5,
-                      backgroundColor: visibleForeground(
-                        colorFromHex(record.categoryColorHex ?? ''),
-                        theme.scaffoldBackgroundColor,
-                        theme.colorScheme.primary,
-                      ),
+                    CategoryIconBadge(
+                      name: record.categoryName,
+                      colorHex: record.categoryColorHex,
+                      iconOverride: record.type == RecordType.refund
+                          ? Icons.replay_outlined
+                          : null,
+                      size: 24,
                     ),
                     const SizedBox(width: 8),
                     Expanded(child: Text(category)),

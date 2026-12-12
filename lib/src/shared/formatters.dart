@@ -87,7 +87,7 @@ String formatMonth(DateTime date) {
   return DateFormat('yyyy년 M월', 'ko_KR').format(date);
 }
 
-Color visibleForeground(Color color, Color background, Color fallback) {
+double contrastRatio(Color color, Color background) {
   final foregroundLuminance = color.computeLuminance();
   final backgroundLuminance = background.computeLuminance();
   final lighter = foregroundLuminance > backgroundLuminance
@@ -96,9 +96,11 @@ Color visibleForeground(Color color, Color background, Color fallback) {
   final darker = foregroundLuminance < backgroundLuminance
       ? foregroundLuminance
       : backgroundLuminance;
-  // Preserve category colors when they meet 3:1 contrast for graphics.
-  return (lighter + 0.05) / (darker + 0.05) >= 3 ? color : fallback;
+  return (lighter + 0.05) / (darker + 0.05);
 }
+
+Color visibleForeground(Color color, Color background, Color fallback) =>
+    contrastRatio(color, background) >= 3 ? color : fallback;
 
 Color colorFromHex(String hex) {
   final normalized = normalizeCategoryHex(hex);
