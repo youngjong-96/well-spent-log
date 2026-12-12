@@ -1,6 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:well_spent_log/src/application/providers.dart';
 import 'package:well_spent_log/src/data/local/app_database.dart';
 import 'package:well_spent_log/src/data/repositories/finance_repository.dart';
 import 'package:well_spent_log/src/data/services/notification_service.dart';
@@ -32,6 +34,62 @@ void main() {
   tearDown(() async {
     repository.dispose();
     await database.close();
+  });
+
+  test('목록과 검색은 시작일 자정부터 종료일 마지막 순간까지 포함한다', () async {
+    final category = (await repository.listCategories()).first;
+    final payment = (await repository.listPaymentMethods()).first;
+    final start = DateTime(2025, 12, 30);
+    final endExclusive = DateTime(2026);
+    final dates = [
+      DateTime(2025, 12, 29, 23, 59, 59),
+      start,
+      DateTime(2025, 12, 31, 23, 59, 59),
+      endExclusive.subtract(const Duration(microseconds: 1)),
+      endExclusive,
+    ];
+    for (final date in [...dates, start]) {
+      await repository.addTransaction(
+        TransactionDraft(
+          type: RecordType.expense,
+          occurredAt: date,
+          amount: 100,
+          memo: '경계',
+          categoryId: category.id,
+          paymentMethodId: payment.id,
+        ),
+      );
+    }
+    final duplicate = (await repository.listTransactions()).firstWhere(
+      (r) => r.occurredAt == start,
+    );
+    await repository.softDeleteTransaction(duplicate.id);
+    final container = ProviderContainer.test(
+      overrides: [financeRepositoryProvider.overrideWithValue(repository)],
+    );
+    Future<List<TransactionRecord>> load(String query) => container.read(
+      rangeTransactionsProvider((
+        start: start,
+        endExclusive: endExclusive,
+        query: query,
+      )).future,
+    );
+    expect(await load('없는 검색어'), isEmpty);
+    for (final rows in [
+      await load(''),
+      await load('경계'),
+      await repository.listTransactions(
+        start: start,
+        endExclusive: endExclusive,
+      ),
+      await repository.searchTransactions(
+        '경계',
+        start: start,
+        endExclusive: endExclusive,
+      ),
+    ]) {
+      expect(rows.map((r) => r.occurredAt), dates.sublist(1, 4).reversed);
+    }
   });
 
   test(

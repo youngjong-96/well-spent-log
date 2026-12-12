@@ -64,6 +64,25 @@ String formatShortDate(DateTime date) {
   return DateFormat('M.d (E)', 'ko_KR').format(date);
 }
 
+String formatTransactionRange(
+  DateTime start,
+  DateTime end, {
+  required int currentYear,
+  bool long = false,
+}) {
+  final years = start.year != currentYear || end.year != currentYear;
+  String label(DateTime date) {
+    if (long) {
+      return '${years ? '${date.year}년 ' : ''}${date.month}월 ${date.day}일';
+    }
+    return years
+        ? '${date.year}.${date.month}.${date.day}'
+        : '${date.month}/${date.day}';
+  }
+
+  return '${label(start)} ~ ${label(end)}';
+}
+
 String formatMonth(DateTime date) {
   return DateFormat('yyyy년 M월', 'ko_KR').format(date);
 }
