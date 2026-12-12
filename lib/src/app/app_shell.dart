@@ -116,6 +116,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     ];
     final shell = Scaffold(
       extendBody: true,
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: IndexedStack(index: _selectedIndex, children: screens),
       ),

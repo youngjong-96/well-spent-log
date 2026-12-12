@@ -418,7 +418,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           ),
           if (pageRecords.isEmpty)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 120),
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
               sliver: SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -462,7 +462,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             ),
           if (pageCount > 0)
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               sliver: SliverToBoxAdapter(
                 child: Wrap(
                   alignment: WrapAlignment.spaceBetween,
@@ -488,6 +488,9 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               ),
             ),
         ],
+        SliverToBoxAdapter(
+          child: SizedBox(height: 120 + MediaQuery.viewInsetsOf(context).bottom),
+        ),
       ],
     );
   }

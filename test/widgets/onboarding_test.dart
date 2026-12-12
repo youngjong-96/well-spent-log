@@ -96,6 +96,42 @@ void main() {
     }
   });
 
+  testWidgets('내역 검색 중 키보드와 알림이 떠도 기록 버튼은 고정되고 결과까지 스크롤된다', (tester) async {
+    await SettingsStore().setOnboardingCompleted();
+    await mount(tester, const AppShell());
+    await tester.tap(find.text('내역').last);
+    await settle(tester);
+    final field = find.byType(TextFormField);
+    final fab = find.byType(FloatingActionButton);
+    final bar = find.byType(BottomAppBar);
+    final before = tester.getCenter(fab);
+    final barBefore = tester.getCenter(bar);
+    await tester.tap(field);
+    addTearDown(tester.view.resetViewInsets);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(fab), before);
+    expect(tester.getCenter(bar), barBefore);
+    expect(tester.getBottomLeft(field).dy, lessThanOrEqualTo(500));
+    await tester.enterText(field, '커피');
+    await settle(tester);
+    await tester.drag(field, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    final result = find.text('검색 결과가 없어요');
+    expect(tester.getTopLeft(result).dy, greaterThanOrEqualTo(0));
+    expect(tester.getBottomLeft(result).dy, lessThanOrEqualTo(380));
+
+    ScaffoldMessenger.of(
+      tester.element(fab),
+    ).showSnackBar(const SnackBar(content: Text('안내')));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(fab), before);
+    expect(
+      tester.getBottomLeft(find.byType(SnackBar)).dy,
+      lessThanOrEqualTo(tester.getTopLeft(fab).dy),
+    );
+  });
+
   testWidgets('다른 화면의 알림이 남아 있어도 추가 버튼 위치가 유지된다', (tester) async {
     await SettingsStore().setOnboardingCompleted();
     await mount(tester, const AppShell());
