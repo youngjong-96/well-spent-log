@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -94,6 +96,11 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   final _memoSectionKey = GlobalKey();
   final _reviewKey = GlobalKey();
   bool _reviewing = false;
+  Timer? _metricsTimer;
+  Timer? _focusTimer;
+  Animation<double>? _opening;
+  bool _focusScheduled = false;
+  bool _fieldFocused = false;
   double _keyboardInset = 0;
   bool get _editingMemo => _memoFocus.hasFocus;
   bool _onboardingDetails = true;
@@ -127,6 +134,9 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
 
   @override
   void dispose() {
+    _metricsTimer?.cancel();
+    _focusTimer?.cancel();
+    _opening?.removeStatusListener(_onOpeningStatus);
     for (final node in [
       _amountFocus,
       _categoryFocus,
@@ -147,25 +157,32 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   Future<_FormOptions> _loadOptions() async {
     final repository = ref.read(financeRepositoryProvider);
     final record = widget.record;
-    final categories =
-        (await repository.listCategories(includeInactive: record != null))
-            .where(
-              (category) =>
-                  category.isActive || category.id == record?.categoryId,
-            )
-            .toList();
-    final methods =
-        (await repository.listPaymentMethods(includeInactive: record != null))
-            .where(
-              (method) =>
-                  method.isActive || method.id == record?.paymentMethodId,
-            )
-            .toList();
-    final templates = await repository.listTemplates();
-    final recentExpenseCandidates = await repository.listTransactions(
-      limit: widget.record == null ? 6 : null,
-      type: RecordType.expense,
-    );
+    final [
+      allCategories as List<SpendingCategory>,
+      allMethods as List<PaymentMethod>,
+      templates as List<ExpenseTemplate>,
+      recentExpenseCandidates as List<TransactionRecord>,
+      lastSelection as (int?, int?),
+    ] = await Future.wait<Object>([
+      repository.listCategories(includeInactive: record != null),
+      repository.listPaymentMethods(includeInactive: record != null),
+      repository.listTemplates(),
+      repository.listTransactions(
+        limit: record == null ? 6 : null,
+        type: RecordType.expense,
+      ),
+      repository.getLastExpenseSelection(),
+    ]);
+    final categories = allCategories
+        .where(
+          (category) => category.isActive || category.id == record?.categoryId,
+        )
+        .toList();
+    final methods = allMethods
+        .where(
+          (method) => method.isActive || method.id == record?.paymentMethodId,
+        )
+        .toList();
     final categoryIds = categories.map((item) => item.id).toSet();
     final paymentMethodIds = methods.map((item) => item.id).toSet();
     final recentExpenses = recentExpenseCandidates
@@ -178,7 +195,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
         )
         .toList();
 
-    final lastSelection = await repository.getLastExpenseSelection();
     if (widget.record != null) {
       // Keep the original selections, including archived options.
     } else {
@@ -197,6 +213,66 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     );
   }
 
+  Widget _optionsStatus(bool failed) {
+    if (!failed) return const Center(child: CircularProgressIndicator());
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('입력 정보를 불러오지 못했어요.'),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                setState(() {
+                  _optionsFuture = _loadOptions();
+                });
+              },
+              icon: const Icon(Icons.refresh),
+              label: const Text('다시 시도'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _scheduleAmountFocus() {
+    if (_focusScheduled) return;
+    _focusScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final animation = ModalRoute.of(context)?.animation;
+      if (animation == null) {
+        _focusTimer = Timer(const Duration(milliseconds: 350), _focusAmount);
+      } else if (animation.isCompleted) {
+        _focusAmount();
+      } else if (animation.status == AnimationStatus.forward) {
+        _opening = animation..addStatusListener(_onOpeningStatus);
+      }
+    });
+  }
+
+  void _onOpeningStatus(AnimationStatus status) {
+    _opening?.removeStatusListener(_onOpeningStatus);
+    _opening = null;
+    if (status == AnimationStatus.completed) _focusAmount();
+  }
+
+  void _focusAmount() {
+    if (!mounted ||
+        _fieldFocused ||
+        _reviewing ||
+        _amountFocus.hasFocus ||
+        _amountKey.currentContext == null ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        FocusScope.of(context).focusedChild != null) {
+      return;
+    }
+    _amountFocus.requestFocus();
+  }
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -210,44 +286,35 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
         child: FutureBuilder<_FormOptions>(
           future: _optionsFuture,
           builder: (context, snapshot) {
-            if (snapshot.hasError) {
+            if (widget.onboarding) {
+              if (snapshot.hasData) return _buildOnboardingForm(snapshot.data!);
               return SizedBox(
-                height: 320,
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('입력 정보를 불러오지 못했어요.'),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            setState(() => _optionsFuture = _loadOptions());
-                          },
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('다시 시도'),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                height: snapshot.hasError ? 320 : 280,
+                child: _optionsStatus(snapshot.hasError),
               );
             }
-            if (!snapshot.hasData) {
-              return const SizedBox(
-                height: 280,
-                child: Center(child: CircularProgressIndicator()),
-              );
-            }
-            final options = snapshot.data!;
-            if (widget.onboarding) return _buildOnboardingForm(options);
             return DraggableScrollableSheet(
               expand: false,
               initialChildSize: 0.92,
               maxChildSize: 0.96,
               minChildSize: 0.6,
               builder: (context, scrollController) {
+                if (!snapshot.hasData) {
+                  return CustomScrollView(
+                    controller: scrollController,
+                    slivers: [
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: _optionsStatus(
+                          snapshot.hasError &&
+                              snapshot.connectionState == ConnectionState.done,
+                        ),
+                      ),
+                    ],
+                  );
+                }
+                final options = snapshot.data!;
+                _scheduleAmountFocus();
                 final form = Form(
                   key: _formKey,
                   child: Column(
@@ -294,7 +361,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
                                 key: _amountKey,
                                 controller: _amountController,
                                 focusNode: _amountFocus,
-                                autofocus: true,
                                 keyboardType: TextInputType.number,
                                 inputFormatters: [const AmountInputFormatter()],
                                 textInputAction: TextInputAction.next,
@@ -962,6 +1028,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
 
   void _onFieldFocusChanged() {
     if (!mounted) return;
+    _fieldFocused = true;
     if (_amountFocus.hasFocus || _memoFocus.hasFocus) {
       setState(() => _reviewing = false);
       _revealEditingField();
@@ -978,19 +1045,32 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
       setState(() => _reviewing = true);
     }
     _keyboardInset = inset;
+    if (widget.onboarding) {
+      _revealCurrentField();
+      return;
+    }
+    _metricsTimer?.cancel();
+    _metricsTimer = Timer(const Duration(milliseconds: 90), () {
+      if (!mounted) return;
+      _revealCurrentField(animate: false);
+      WidgetsBinding.instance.scheduleFrame();
+    });
+  }
+
+  void _revealCurrentField({bool animate = true}) {
     if (_reviewing) {
-      _reveal(_reviewKey);
+      _reveal(_reviewKey, animate: animate);
     } else {
-      _revealEditingField();
+      _revealEditingField(animate: animate);
     }
   }
 
-  void _revealEditingField() {
+  void _revealEditingField({bool animate = true}) {
     if (_reviewing) return;
-    _reveal(_editingMemo ? _memoSectionKey : _amountKey);
+    _reveal(_editingMemo ? _memoSectionKey : _amountKey, animate: animate);
   }
 
-  void _reveal(GlobalKey key) {
+  void _reveal(GlobalKey key, {bool animate = true}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       // A focus change or keyboard dismissal can supersede a queued scroll.
@@ -1000,7 +1080,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
       Scrollable.ensureVisible(
         target,
         alignment: 0.05,
-        duration: const Duration(milliseconds: 200),
+        duration: animate ? const Duration(milliseconds: 200) : Duration.zero,
         curve: Curves.easeOut,
       );
     });
