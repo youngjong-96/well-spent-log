@@ -83,6 +83,9 @@ class TransactionUndoFlow {
       show(
         SnackBar(
           content: Text(failureMessage),
+          behavior: SnackBarBehavior.floating,
+          persist: false,
+          duration: const Duration(seconds: 4),
           action: SnackBarAction(
             label: '다시 시도',
             onPressed: () => run(

@@ -147,6 +147,9 @@ class AppTheme {
           side: BorderSide(color: scheme.outlineVariant),
         ),
       ),
+      snackBarTheme: const SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: scheme.surface,

@@ -166,6 +166,15 @@ void main() {
     }
     expect(find.text('아직 시작하지 않은 달이에요'), findsOneWidget);
     expect(find.text('전월 지출 없음'), findsNothing);
+    final today = DateTime.now();
+    final next = DateTime(today.year, today.month + 1);
+    await tester.tap(find.text(formatMonth(next)).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('이전 연도'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('4월').last);
+    await tester.pumpAndSettle();
+    expect(find.text(formatMonth(DateTime(next.year - 1, 4))), findsWidgets);
   });
 
   for (final (width, scale) in [
@@ -313,6 +322,13 @@ void main() {
       await tester.tap(find.text('차트 보기').last);
       await tester.pumpAndSettle();
       verifyTicks(monthLabels);
+      await tester.tap(find.byTooltip('연도 선택'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('이전 연도'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('선택'));
+      await tester.pumpAndSettle();
+      expect(find.text('${month.year - 1}년'), findsWidgets);
     });
   }
 

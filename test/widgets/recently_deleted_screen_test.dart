@@ -152,6 +152,10 @@ void main() {
       await tester.tap(find.text('복원').first);
       await settle(tester);
       expect(find.byType(AlertDialog), findsNothing);
+      final notice = tester.widget<SnackBar>(find.byType(SnackBar));
+      expect(notice.behavior, SnackBarBehavior.floating);
+      expect(notice.persist, isFalse);
+      expect(notice.duration, const Duration(seconds: 3));
       expect(find.text('복원했어요'), findsOneWidget);
       expect(find.text('나중에 삭제한 내역'), findsNothing);
       expect(find.text('먼저 삭제한 내역'), findsOneWidget);

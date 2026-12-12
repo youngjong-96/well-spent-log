@@ -81,6 +81,113 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('월 변경은 검색과 필터를 유지하고 페이지와 검색 범위 변경은 맨 위로 이동한다', (tester) async {
+    final controller = TransactionsScreenController();
+    addTearDown(controller.dispose);
+    final now = DateTime.now();
+    final next = DateTime(now.year, now.month + 1);
+    List<TransactionRecord> rows(DateTime month) => [
+      for (var i = 0; i < 25; i++)
+        TransactionRecord(
+          id: i,
+          type: RecordType.expense,
+          occurredAt: month,
+          amount: 100,
+          memo: '커피 $i',
+          categoryId: month.year < now.year
+              ? 3
+              : i == 24
+              ? 2
+              : 1,
+          categoryName: month.year < now.year
+              ? '기타'
+              : i == 24
+              ? '교통'
+              : '식비',
+          paymentMethodName: month.year < now.year
+              ? '기타'
+              : i == 23
+              ? '현금'
+              : '카드',
+        ),
+    ];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          monthTransactionsProvider.overrideWith((ref, m) async => rows(m)),
+          allPeriodTransactionSearchProvider.overrideWith(
+            (ref, q) async => rows(now),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(body: TransactionsScreen(controller: controller)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    controller.openCategory(1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String?>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('카드').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('날짜 최신 순'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('금액 높은 순'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '커피');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('다음 달'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('${formatMonth(next)} · 검색 결과 23건 · 지출 2,300원'),
+      findsOneWidget,
+    );
+    expect(find.text('커피'), findsOneWidget);
+    expect(find.text('금액 높은 순'), findsOneWidget);
+    final view = find.byType(CustomScrollView);
+    final scroll = tester.widget<CustomScrollView>(view).controller!;
+    await tester.scrollUntilVisible(
+      find.text('다음'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('다음'));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    expect(find.byType(TextFormField).hitTestable(), findsOneWidget);
+    for (final selected in [true, false]) {
+      scroll.jumpTo(60);
+      await tester.pumpAndSettle();
+      expect(scroll.offset, greaterThan(0));
+      await tester.tap(find.byType(FilterChip));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<FilterChip>(find.byType(FilterChip)).selected,
+        selected,
+      );
+      expect(scroll.offset, 0);
+    }
+    await tester.tap(find.text(formatMonth(next)));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byTooltip('이전 연도'));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.text('1월'));
+    await tester.pumpAndSettle();
+    expect(find.text('커피'), findsOneWidget);
+    expect(find.text('금액 높은 순'), findsOneWidget);
+    expect(
+      find.text(
+        '${formatMonth(DateTime(next.year - 2, 1))} · 검색 결과 25건 · 지출 2,500원',
+      ),
+      findsOneWidget,
+    );
+  });
+
   for (final dark in [false, true]) {
     testWidgets(
       'search scope, totals and empty states at 320dp (dark: $dark)',
@@ -159,7 +266,8 @@ void main() {
         expect(find.bySemanticsLabel('전체 기간에서 검색'), findsOneWidget);
         expect(monthLabel, findsOneWidget);
         await search('커피');
-        const monthlySummary = '검색 결과 12건 · 지출 108,000원';
+        final monthlySummary =
+            '${formatMonth(month)} · 검색 결과 12건 · 지출 108,000원';
         expect(find.text(monthlySummary), findsOneWidget);
         expect(find.bySemanticsLabel(monthlySummary), findsOneWidget);
         expect(find.text('커피 환불'), findsNothing);
@@ -177,7 +285,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<FilterChip>(toggle).selected, isTrue);
         expect(monthLabel, findsNothing);
-        expect(find.text('검색 결과 1건 · 지출 15,400원'), findsOneWidget);
+        expect(find.text('전체 기간 검색 중'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('지출 검색')).dy,
+          greaterThanOrEqualTo(
+            tester.getTopLeft(find.byType(CustomScrollView)).dy,
+          ),
+        );
+        expect(find.text('전체 기간 · 검색 결과 1건 · 지출 15,400원'), findsOneWidget);
         expect(
           find.text('${formatMonth(older.occurredAt)} 8일'),
           findsOneWidget,
@@ -192,7 +307,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(queries, ['커피 지난', '커피']);
         expect(tester.widget<FilterChip>(toggle).selected, isTrue);
-        expect(find.text('검색 결과 13건 · 지출 123,400원'), findsOneWidget);
+        expect(find.text('전체 기간 · 검색 결과 13건 · 지출 123,400원'), findsOneWidget);
 
         await search('없는 기록');
         expect(find.text('검색 결과가 없어요'), findsOneWidget);
@@ -204,9 +319,26 @@ void main() {
 
         await tester.tap(toggle);
         await tester.pumpAndSettle();
+        await tester.tap(find.text('연·월 선택'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('이전 연도'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('12월'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<FilterChip>(toggle).selected, isFalse);
+        expect(find.text('없는 기록'), findsOneWidget);
+        expect(
+          find.text(formatMonth(DateTime(now.year - 1, 12))),
+          findsOneWidget,
+        );
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
         await search('');
         expect(tester.widget<FilterChip>(toggle).selected, isFalse);
-        expect(monthLabel, findsOneWidget);
+        expect(
+          find.text(formatMonth(DateTime(now.year - 1, 12))),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
         semantics.dispose();
       },

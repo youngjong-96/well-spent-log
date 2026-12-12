@@ -6,6 +6,7 @@ import '../../domain/usecases/calculate_weekly_totals.dart';
 import '../transaction/transaction_form_sheet.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/month_picker_sheet.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
 import '../../shared/widgets/transaction_undo_flow.dart';
 
@@ -95,12 +96,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                         onPressed: () => _moveMonth(-1),
                         icon: const Icon(Icons.chevron_left),
                       ),
-                      SizedBox(
-                        width: 108,
-                        child: Text(
-                          formatMonth(_month),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.titleMedium,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 128),
+                        child: MonthPickerButton(
+                          month: _month,
+                          onSelected: _selectMonth,
                         ),
                       ),
                       IconButton(
@@ -170,9 +170,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
   }
 
-  void _moveMonth(int offset) {
+  void _moveMonth(int offset) =>
+      _selectMonth(DateTime(_month.year, _month.month + offset));
+
+  void _selectMonth(DateTime month) {
     setState(() {
-      _month = DateTime(_month.year, _month.month + offset);
+      _month = month;
       _selectedDate = _month;
     });
     widget.onMonthChanged?.call(_month);

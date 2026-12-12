@@ -90,6 +90,37 @@ void main() {
     await settle(tester);
   }
 
+  test('두 테마 모두 알림을 띄워서 표시한다', () {
+    for (final theme in [AppTheme.light, AppTheme.dark]) {
+      expect(theme.snackBarTheme.behavior, SnackBarBehavior.floating);
+    }
+  });
+
+  testWidgets('다른 화면의 알림이 남아 있어도 추가 버튼 위치가 유지된다', (tester) async {
+    await SettingsStore().setOnboardingCompleted();
+    await mount(tester, const AppShell());
+    final fab = find.byType(FloatingActionButton);
+    final before = tester.getCenter(fab);
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('상세'))),
+    );
+    await tester.pumpAndSettle();
+    ScaffoldMessenger.of(
+      tester.element(find.text('상세')),
+    ).showSnackBar(const SnackBar(content: Text('안내')));
+    await tester.pumpAndSettle();
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(fab), before);
+    expect(
+      tester.getBottomLeft(find.byType(SnackBar)).dy,
+      lessThanOrEqualTo(tester.getTopLeft(fab).dy),
+    );
+  });
+
   Future<void> tapLabel(WidgetTester tester, String label) async {
     final target = find.text(label).last;
     await tester.ensureVisible(target);

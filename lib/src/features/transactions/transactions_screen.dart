@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../application/providers.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/month_picker_sheet.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
 import '../../shared/widgets/transaction_undo_flow.dart';
 import '../calendar/calendar_screen.dart';
@@ -47,7 +48,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   String? _paymentFilter;
   _TransactionSort _sort = _TransactionSort.dateDesc;
   int _page = 0;
-  final _listTopKey = GlobalKey();
+  final _scrollController = ScrollController();
 
   @override
   void initState() {
@@ -69,6 +70,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _scrollController.dispose();
     _searchController.dispose();
     widget.controller.removeListener(_handleOpenCategory);
     super.dispose();
@@ -222,24 +224,43 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         final pageRecords = filtered.skip(_page * 10).take(10).toList();
         final searching = _query.isNotEmpty;
         final summary = searching
-            ? '검색 결과 ${filtered.length}건 · 지출 ${formatWon(netExpenseTotal(filtered))}'
+            ? '${_allPeriods ? '전체 기간' : formatMonth(_month)} · 검색 결과 ${filtered.length}건 · 지출 ${formatWon(netExpenseTotal(filtered))}'
             : '검색 결과 ${filtered.length}건 · 월 전체 ${records.length}건';
         final scheme = Theme.of(context).colorScheme;
 
         return CustomScrollView(
+          controller: _scrollController,
           key: ValueKey('transactions-${_month.year}-${_month.month}'),
           slivers: [
-            if (!_allPeriods)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                sliver: SliverToBoxAdapter(
-                  child: _PeriodNavigator(
-                    month: _month,
-                    onPrevious: () => _moveMonth(-1),
-                    onNext: () => _moveMonth(1),
-                  ),
-                ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              sliver: SliverToBoxAdapter(
+                child: _allPeriods
+                    ? Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text('전체 기간 검색 중'),
+                          TextButton(
+                            onPressed: () async {
+                              final month = await showMonthPickerSheet(
+                                context,
+                                initial: _month,
+                              );
+                              if (mounted && month != null) _selectMonth(month);
+                            },
+                            child: const Text('연·월 선택'),
+                          ),
+                        ],
+                      )
+                    : _PeriodNavigator(
+                        onSelected: _selectMonth,
+                        month: _month,
+                        onPrevious: () => _moveMonth(-1),
+                        onNext: () => _moveMonth(1),
+                      ),
               ),
+            ),
             SliverPadding(
               key: const ValueKey('transaction-list-controls'),
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -255,6 +276,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                   sort: _sort,
                   onQueryChanged: _updateQuery,
                   onScopeChanged: (value) {
+                    _scrollController.jumpTo(0);
                     _searchDebounce?.cancel();
                     setState(() {
                       _allPeriods = value;
@@ -312,7 +334,6 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                 sliver: SliverToBoxAdapter(
                   child: Semantics(
-                    key: _listTopKey,
                     label: summary,
                     excludeSemantics: true,
                     child: Text(
@@ -401,28 +422,21 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     );
   }
 
-  void _moveMonth(int offset) {
+  void _moveMonth(int offset) =>
+      _selectMonth(DateTime(_month.year, _month.month + offset));
+
+  void _selectMonth(DateTime month) {
+    if (_scrollController.hasClients) _scrollController.jumpTo(0);
     setState(() {
-      _month = DateTime(_month.year, _month.month + offset);
-      _resetSearch();
-      _categoryFilterId = null;
-      _categoryFilterName = null;
-      _paymentFilter = null;
+      _month = month;
+      _allPeriods = false;
       _page = 0;
     });
   }
 
   void _changePage(int page) {
     setState(() => _page = page);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final context = _listTopKey.currentContext;
-      if (context != null) {
-        Scrollable.ensureVisible(
-          context,
-          duration: const Duration(milliseconds: 200),
-        );
-      }
-    });
+    _scrollController.jumpTo(0);
   }
 
   Future<void> _confirmDelete(TransactionRecord record) {
@@ -438,11 +452,13 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 class _PeriodNavigator extends StatelessWidget {
   const _PeriodNavigator({
     required this.month,
+    required this.onSelected,
     required this.onPrevious,
     required this.onNext,
   });
 
   final DateTime month;
+  final ValueChanged<DateTime> onSelected;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
 
@@ -456,13 +472,8 @@ class _PeriodNavigator extends StatelessWidget {
           onPressed: onPrevious,
           icon: const Icon(Icons.chevron_left),
         ),
-        SizedBox(
-          width: 132,
-          child: Text(
-            formatMonth(month),
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
+        Flexible(
+          child: MonthPickerButton(month: month, onSelected: onSelected),
         ),
         IconButton(
           tooltip: '다음 달',

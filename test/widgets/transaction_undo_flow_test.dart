@@ -82,6 +82,10 @@ void main() {
     );
     await tap(tester, '삭제');
     expect(find.text('삭제하지 못했어요.'), findsOneWidget);
+    final retry = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(retry.behavior, SnackBarBehavior.floating);
+    expect(retry.persist, isFalse);
+    expect(retry.duration, const Duration(seconds: 4));
     await tap(tester, '다시 시도');
     expect(deletes, 2);
     expect(find.byType(AlertDialog), findsNothing);

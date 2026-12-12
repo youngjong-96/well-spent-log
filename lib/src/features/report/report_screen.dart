@@ -8,6 +8,7 @@ import '../../application/providers.dart';
 import '../../domain/models/report_summary.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/month_picker_sheet.dart';
 
 enum _ReportMode { month, year }
 
@@ -63,9 +64,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: SliverToBoxAdapter(
             child: _PeriodNavigator(
-              label: _mode == _ReportMode.month
-                  ? formatMonth(_month)
-                  : '${_month.year}년',
+              month: _month,
+              yearOnly: _mode == _ReportMode.year,
+              onSelected: (date) => setState(() => _month = date),
               onPrevious: () => _movePeriod(-1),
               onNext: () => _movePeriod(1),
             ),
@@ -90,12 +91,16 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
 
 class _PeriodNavigator extends StatelessWidget {
   const _PeriodNavigator({
-    required this.label,
+    required this.month,
+    required this.yearOnly,
+    required this.onSelected,
     required this.onPrevious,
     required this.onNext,
   });
 
-  final String label;
+  final DateTime month;
+  final bool yearOnly;
+  final ValueChanged<DateTime> onSelected;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
 
@@ -109,12 +114,11 @@ class _PeriodNavigator extends StatelessWidget {
           onPressed: onPrevious,
           icon: const Icon(Icons.chevron_left),
         ),
-        SizedBox(
-          width: 132,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
+        Flexible(
+          child: MonthPickerButton(
+            month: month,
+            onSelected: onSelected,
+            yearOnly: yearOnly,
           ),
         ),
         IconButton(

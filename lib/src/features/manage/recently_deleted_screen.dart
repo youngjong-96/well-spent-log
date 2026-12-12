@@ -40,7 +40,14 @@ class _RecentlyDeletedScreenState extends ConsumerState<RecentlyDeletedScreen> {
         }
       },
       failureMessage: '내역을 복원하지 못했어요.',
-      onSuccess: () => flow.show(const SnackBar(content: Text('복원했어요'))),
+      onSuccess: () => flow.show(
+        const SnackBar(
+          content: Text('복원했어요'),
+          behavior: SnackBarBehavior.floating,
+          persist: false,
+          duration: Duration(seconds: 3),
+        ),
+      ),
     );
   }
 
