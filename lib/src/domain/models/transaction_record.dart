@@ -13,6 +13,9 @@ enum RecordType {
   };
 }
 
+int netExpenseTotal(Iterable<TransactionRecord> records) =>
+    records.fold(0, (sum, record) => sum - record.signedAmount);
+
 class TransactionRecord {
   const TransactionRecord({
     required this.id,

@@ -64,11 +64,30 @@ String formatShortDate(DateTime date) {
   return DateFormat('M.d (E)', 'ko_KR').format(date);
 }
 
+String formatTransactionRange(
+  DateTime start,
+  DateTime end, {
+  required int currentYear,
+  bool long = false,
+}) {
+  final years = start.year != currentYear || end.year != currentYear;
+  String label(DateTime date) {
+    if (long) {
+      return '${years ? '${date.year}년 ' : ''}${date.month}월 ${date.day}일';
+    }
+    return years
+        ? '${date.year}.${date.month}.${date.day}'
+        : '${date.month}/${date.day}';
+  }
+
+  return '${label(start)} ~ ${label(end)}';
+}
+
 String formatMonth(DateTime date) {
   return DateFormat('yyyy년 M월', 'ko_KR').format(date);
 }
 
-Color visibleForeground(Color color, Color background, Color fallback) {
+double contrastRatio(Color color, Color background) {
   final foregroundLuminance = color.computeLuminance();
   final backgroundLuminance = background.computeLuminance();
   final lighter = foregroundLuminance > backgroundLuminance
@@ -77,9 +96,11 @@ Color visibleForeground(Color color, Color background, Color fallback) {
   final darker = foregroundLuminance < backgroundLuminance
       ? foregroundLuminance
       : backgroundLuminance;
-  // Preserve category colors when they meet 3:1 contrast for graphics.
-  return (lighter + 0.05) / (darker + 0.05) >= 3 ? color : fallback;
+  return (lighter + 0.05) / (darker + 0.05);
 }
+
+Color visibleForeground(Color color, Color background, Color fallback) =>
+    contrastRatio(color, background) >= 3 ? color : fallback;
 
 Color colorFromHex(String hex) {
   final normalized = normalizeCategoryHex(hex);

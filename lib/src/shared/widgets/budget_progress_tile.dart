@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../domain/models/budget_usage.dart';
 import '../formatters.dart';
+import 'category_icon_badge.dart';
 
 class BudgetProgressTile extends StatelessWidget {
   const BudgetProgressTile({
@@ -47,17 +48,10 @@ class BudgetProgressTile extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(
-                            color: visibleForeground(
-                              colorFromHex(usage.colorHex),
-                              scheme.surface,
-                              scheme.primary,
-                            ),
-                            shape: BoxShape.circle,
-                          ),
+                        CategoryIconBadge(
+                          name: usage.categoryName,
+                          colorHex: usage.colorHex,
+                          size: 24,
                         ),
                         const SizedBox(width: 8),
                         Flexible(

@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../application/providers.dart';
-import '../../shared/formatters.dart';
+import '../../shared/widgets/category_icon_badge.dart';
 import '../onboarding/onboarding_screen.dart';
 
 class ManageScreen extends StatelessWidget {
@@ -62,6 +62,12 @@ class ManageScreen extends StatelessWidget {
               title: '빠른 기록 템플릿',
               subtitle: '자주 쓰는 지출 저장',
               route: '/manage/templates',
+            ),
+            _ManageTile(
+              icon: Icons.restore_from_trash_outlined,
+              title: '최근 삭제한 내역',
+              subtitle: '삭제한 내역을 다시 복원할 수 있어요',
+              route: '/manage/recently-deleted',
             ),
             const Divider(height: 32),
             const _SectionLabel('데이터와 보안'),
@@ -252,7 +258,6 @@ class _CategoryAlertsScreenState extends ConsumerState<_CategoryAlertsScreen> {
   @override
   Widget build(BuildContext context) {
     final categories = ref.watch(categoriesProvider);
-    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('카테고리별 알림')),
       body: categories.when(
@@ -289,13 +294,10 @@ class _CategoryAlertsScreenState extends ConsumerState<_CategoryAlertsScreen> {
             ),
             for (final category in items)
               SwitchListTile(
-                secondary: CircleAvatar(
-                  radius: 9,
-                  backgroundColor: visibleForeground(
-                    colorFromHex(category.colorHex),
-                    theme.scaffoldBackgroundColor,
-                    theme.colorScheme.primary,
-                  ),
+                secondary: CategoryIconBadge(
+                  name: category.name,
+                  colorHex: category.colorHex,
+                  size: 28,
                 ),
                 title: Text(category.name),
                 value: category.alertsEnabled,

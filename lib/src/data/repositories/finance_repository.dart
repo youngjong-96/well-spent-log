@@ -16,6 +16,7 @@ import '../../domain/models/report_summary.dart';
 import '../../domain/models/transaction_draft.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../domain/usecases/calculate_budget_period.dart';
+import '../../domain/usecases/calculate_report_comparison.dart';
 import '../local/app_database.dart';
 import '../services/notification_service.dart';
 import '../settings/settings_store.dart';
@@ -83,9 +84,7 @@ class FinanceRepository {
       ),
       monthlyTransactions: monthly,
       month: month,
-      monthlyExpense: Money(
-        monthly.fold(0, (sum, record) => sum - record.signedAmount),
-      ),
+      monthlyExpense: Money(netExpenseTotal(monthly)),
     );
   }
 
@@ -193,6 +192,26 @@ class FinanceRepository {
     DateTime? endExclusive,
     int? limit,
     RecordType? type,
+  }) => _listTransactions(
+    start: start,
+    endExclusive: endExclusive,
+    limit: limit,
+    type: type,
+  );
+
+  Future<List<TransactionRecord>> searchTransactions(
+    String query, {
+    DateTime? start,
+    DateTime? endExclusive,
+  }) =>
+      _listTransactions(start: start, endExclusive: endExclusive, query: query);
+
+  Future<List<TransactionRecord>> _listTransactions({
+    DateTime? start,
+    DateTime? endExclusive,
+    int? limit,
+    RecordType? type,
+    String query = '',
   }) async {
     final db = await _database.database;
     final where = <String>['t.deleted_at IS NULL'];
@@ -209,12 +228,36 @@ class FinanceRepository {
       where.add('t.type = ?');
       arguments.add(type.name);
     }
+    final normalizedQuery = query.trim();
+    if (normalizedQuery.isNotEmpty) {
+      final escaped = normalizedQuery
+          .replaceAll('!', '!!')
+          .replaceAll('%', '!%')
+          .replaceAll('_', '!_');
+      final pattern = '%$escaped%';
+      where.add('''
+        (t.memo LIKE ? ESCAPE '!'
+          OR c.name LIKE ? ESCAPE '!'
+          OR pm.name LIKE ? ESCAPE '!')
+      ''');
+      arguments.addAll([pattern, pattern, pattern]);
+    }
     final rows = await db.rawQuery('''
       $_transactionSelect
       WHERE ${where.join(' AND ')}
       ORDER BY t.occurred_at DESC, t.id DESC
       ${limit == null ? '' : 'LIMIT $limit'}
       ''', arguments);
+    return rows.map(TransactionRecord.fromMap).toList();
+  }
+
+  Future<List<TransactionRecord>> listDeletedTransactions() async {
+    final db = await _database.database;
+    final rows = await db.rawQuery('''
+      $_transactionSelect
+      WHERE t.deleted_at IS NOT NULL
+      ORDER BY t.deleted_at DESC, t.id DESC
+      ''');
     return rows.map(TransactionRecord.fromMap).toList();
   }
 
@@ -749,25 +792,16 @@ class FinanceRepository {
     _notifyChanged();
   }
 
-  Future<ReportSummary> getReport(DateTime month) async {
+  Future<ReportSummary> getReport(DateTime month, {DateTime? today}) async {
+    final reportDate = today ?? DateTime.now();
+    final comparison = calculateReportComparison(month, today: reportDate);
     final db = await _database.database;
     final period = await ensureBudgetPeriod(DateTime(month.year, month.month));
     final start = period.startDate;
     final end = period.endExclusive;
-    final previousStart = DateTime(start.year, start.month - 1);
-    final previousRows = await db.rawQuery(
-      '''
-      SELECT COALESCE(SUM(CASE
-        WHEN type = 'expense' THEN amount
-        WHEN type = 'refund' THEN -amount
-        ELSE 0 END), 0) AS expense
-      FROM transactions
-      WHERE deleted_at IS NULL AND occurred_at >= ? AND occurred_at < ?
-      ''',
-      [previousStart.toIso8601String(), start.toIso8601String()],
-    );
-    final totalRows = await db.rawQuery(
-      '''
+    Future<int> netExpense(DateTime from, DateTime until) async {
+      final rows = await db.rawQuery(
+        '''
       SELECT
         COALESCE(SUM(CASE
           WHEN type = 'expense' THEN amount
@@ -776,8 +810,23 @@ class FinanceRepository {
       FROM transactions
       WHERE deleted_at IS NULL AND occurred_at >= ? AND occurred_at < ?
       ''',
-      [start.toIso8601String(), end.toIso8601String()],
-    );
+        [from.toIso8601String(), until.toIso8601String()],
+      );
+      return _asInt(rows.first['expense']);
+    }
+
+    final totalExpense = await netExpense(start, end);
+    final previousMonthExpense = comparison == null
+        ? 0
+        : await netExpense(
+            DateTime(start.year, start.month - 1),
+            comparison.previousEndExclusive,
+          );
+    final comparisonExpense = switch (comparison) {
+      null => null,
+      final range when range.currentEndExclusive == end => totalExpense,
+      final range => await netExpense(start, range.currentEndExclusive),
+    };
     final usages = await _getBudgetUsages(db, period);
     final dailyRows = await db.rawQuery(
       '''
@@ -814,14 +863,15 @@ class FinanceRepository {
       0,
       (sum, item) => sum + item.budgetAmount.amount,
     );
-    final totalExpense = _asInt(totalRows.first['expense']);
     final transactions = (await listTransactions(
       start: start,
       endExclusive: end,
     )).toList();
     return ReportSummary(
       totalExpense: totalExpense,
-      previousMonthExpense: _asInt(previousRows.first['expense']),
+      comparisonExpense: comparisonExpense,
+      previousMonthExpense: previousMonthExpense,
+      previousComparisonEndDay: comparison?.previousComparisonEndDay,
       remainingBudget: totalBudget - totalExpense,
       period: BudgetPeriodRange(
         startDate: period.startDate,

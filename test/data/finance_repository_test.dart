@@ -1,6 +1,8 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:well_spent_log/src/application/providers.dart';
 import 'package:well_spent_log/src/data/local/app_database.dart';
 import 'package:well_spent_log/src/data/repositories/finance_repository.dart';
 import 'package:well_spent_log/src/data/services/notification_service.dart';
@@ -33,6 +35,216 @@ void main() {
     repository.dispose();
     await database.close();
   });
+
+  test('목록과 검색은 시작일 자정부터 종료일 마지막 순간까지 포함한다', () async {
+    final category = (await repository.listCategories()).first;
+    final payment = (await repository.listPaymentMethods()).first;
+    final start = DateTime(2025, 12, 30);
+    final endExclusive = DateTime(2026);
+    final dates = [
+      DateTime(2025, 12, 29, 23, 59, 59),
+      start,
+      DateTime(2025, 12, 31, 23, 59, 59),
+      endExclusive.subtract(const Duration(microseconds: 1)),
+      endExclusive,
+    ];
+    for (final date in [...dates, start]) {
+      await repository.addTransaction(
+        TransactionDraft(
+          type: RecordType.expense,
+          occurredAt: date,
+          amount: 100,
+          memo: '경계',
+          categoryId: category.id,
+          paymentMethodId: payment.id,
+        ),
+      );
+    }
+    final duplicate = (await repository.listTransactions()).firstWhere(
+      (r) => r.occurredAt == start,
+    );
+    await repository.softDeleteTransaction(duplicate.id);
+    final container = ProviderContainer.test(
+      overrides: [financeRepositoryProvider.overrideWithValue(repository)],
+    );
+    Future<List<TransactionRecord>> load(String query) => container.read(
+      rangeTransactionsProvider((
+        start: start,
+        endExclusive: endExclusive,
+        query: query,
+      )).future,
+    );
+    expect(await load('없는 검색어'), isEmpty);
+    for (final rows in [
+      await load(''),
+      await load('경계'),
+      await repository.listTransactions(
+        start: start,
+        endExclusive: endExclusive,
+      ),
+      await repository.searchTransactions(
+        '경계',
+        start: start,
+        endExclusive: endExclusive,
+      ),
+    ]) {
+      expect(rows.map((r) => r.occurredAt), dates.sublist(1, 4).reversed);
+    }
+  });
+
+  test(
+    'search scopes net totals and matches literal text across joined fields',
+    () async {
+      await repository.addCategory(name: '기록 50%_!', colorHex: '#123456');
+      await repository.savePaymentMethod(name: 'Search Card');
+      final categories = await repository.listCategories();
+      final taggedCategory = categories.singleWhere(
+        (c) => c.name == '기록 50%_!',
+      );
+      final method = (await repository.listPaymentMethods()).singleWhere(
+        (method) => method.name == 'Search Card',
+      );
+      final month = DateTime(2025, 2);
+      final previousMonth = DateTime(2025, 1);
+      Future<int> add(
+        DateTime date,
+        int amount,
+        String memo, {
+        bool tagged = true,
+        RecordType type = RecordType.expense,
+      }) => repository.addTransaction(
+        TransactionDraft(
+          type: type,
+          occurredAt: date,
+          amount: amount,
+          memo: memo,
+          categoryId: tagged ? taggedCategory.id : categories.first.id,
+          paymentMethodId: method.id,
+        ),
+      );
+
+      final expense = await add(month, 1000, '점심');
+      final refund = await add(month, 250, '환불', type: RecordType.refund);
+      final earlier = await add(previousMonth, 300, '기록 50%_!', tagged: false);
+      final wildcardLookalike = await add(
+        month,
+        900,
+        '기록 50ab!',
+        tagged: false,
+      );
+      final deleted = await add(month, 600, '삭제');
+      await repository.softDeleteTransaction(deleted);
+
+      final monthly = await repository.searchTransactions(
+        ' 50%_! ',
+        start: month,
+        endExclusive: DateTime(2025, 3),
+      );
+      expect(
+        monthly.map((record) => record.id),
+        unorderedEquals([expense, refund]),
+      );
+      expect(netExpenseTotal(monthly), 750);
+
+      final all = await repository.searchTransactions('50%_!');
+      expect(
+        all.map((record) => record.id),
+        unorderedEquals([expense, refund, earlier]),
+      );
+      expect(netExpenseTotal(all), 1050);
+      expect(
+        (await repository.searchTransactions(
+          'sEaRcH cArD',
+        )).map((record) => record.id),
+        unorderedEquals([expense, refund, earlier, wildcardLookalike]),
+      );
+      expect(await repository.searchTransactions('없는 검색어'), isEmpty);
+    },
+  );
+
+  test(
+    'lists only deleted transactions in deletion order and restores them',
+    () async {
+      final category = (await repository.listCategories()).first;
+      await repository.savePaymentMethod(name: 'Deleted transaction payment');
+      final method = (await repository.listPaymentMethods()).last;
+      final now = DateTime.now();
+
+      Future<int> add(DateTime date) => repository.addTransaction(
+        TransactionDraft(
+          type: RecordType.expense,
+          occurredAt: date,
+          amount: 1000,
+          categoryId: category.id,
+          paymentMethodId: method.id,
+        ),
+      );
+
+      expect(await repository.listDeletedTransactions(), isEmpty);
+      final active = await add(now);
+      final olderDeletion = await add(now);
+      final newerDeletion = await add(DateTime(now.year, now.month));
+      final tiedDeletion = await add(now);
+      await repository.softDeleteTransaction(olderDeletion);
+      await repository.softDeleteTransaction(newerDeletion);
+      await repository.softDeleteTransaction(tiedDeletion);
+      final db = await database.database;
+      await db.update(
+        'transactions',
+        {
+          'deleted_at': now
+              .subtract(const Duration(hours: 1))
+              .toIso8601String(),
+        },
+        where: 'id = ?',
+        whereArgs: [olderDeletion],
+      );
+      await db.update(
+        'transactions',
+        {'deleted_at': now.toIso8601String()},
+        where: 'id IN (?, ?)',
+        whereArgs: [newerDeletion, tiedDeletion],
+      );
+      await repository.removeCategory(category.id);
+      await repository.removePaymentMethod(method.id);
+
+      final deleted = await repository.listDeletedTransactions();
+      expect(deleted.map((record) => record.id), [
+        tiedDeletion,
+        newerDeletion,
+        olderDeletion,
+      ]);
+      expect(deleted.first.categoryName, category.name);
+      expect(deleted.first.categoryColorHex, category.colorHex);
+      expect(deleted.first.paymentMethodName, method.name);
+      expect((await repository.listTransactions()).single.id, active);
+      expect((await repository.getReport(now)).totalExpense, 1000);
+      expect(
+        (await repository.getHomeSummary(now)).monthlyExpense.amount,
+        1000,
+      );
+
+      await repository.restoreTransaction(newerDeletion);
+      expect(
+        (await repository.listDeletedTransactions()).map((record) => record.id),
+        [tiedDeletion, olderDeletion],
+      );
+      final restored = (await repository.listTransactions()).singleWhere(
+        (record) => record.id == newerDeletion,
+      );
+      expect(restored.deletedAt, isNull);
+      expect(restored.categoryName, category.name);
+      expect(restored.paymentMethodName, method.name);
+      expect(
+        (await repository.listCategories()).map((item) => item.id),
+        isNot(contains(category.id)),
+      );
+      expect(
+        (await repository.listPaymentMethods()).map((item) => item.id),
+        isNot(contains(method.id)),
+      );
+    },
+  );
 
   test(
     'rejects normalized duplicate active names on create and rename',
@@ -293,12 +505,17 @@ void main() {
       );
     }
 
-    final report = await repository.getReport(DateTime(2026, 7));
+    final report = await repository.getReport(
+      DateTime(2026, 7),
+      today: DateTime(2026, 8),
+    );
 
     expect(report.period.startDate, DateTime(2026, 7));
     expect(report.period.endDate, DateTime(2026, 7, 31));
     expect(report.totalExpense, 10000);
+    expect(report.comparisonExpense, 10000);
     expect(report.previousMonthExpense, 2000);
+    expect(report.previousComparisonEndDay, isNull);
     expect(report.transactions.map((item) => item.amount), [7000, 3000]);
     expect(
       report.dailyAmounts.map((item) => item.date),
@@ -308,5 +525,41 @@ void main() {
       report.dailyAmounts.map((item) => item.date),
       isNot(contains(DateTime(2026, 8, 20))),
     );
+  });
+
+  test('이번 달 비교는 양쪽 마감일까지 환불과 삭제를 반영한다', () async {
+    final category = (await repository.listCategories()).first;
+    final method = (await repository.listPaymentMethods()).first;
+    final today = DateTime(2028, 3, 15, 9);
+    for (final month in [2, 3]) {
+      for (final (day, hour, amount, type, deleted) in [
+        (1, 0, 1000, RecordType.expense, false),
+        (15, 23, 200, RecordType.expense, false),
+        (15, 23, 100, RecordType.refund, false),
+        (15, 23, 600, RecordType.expense, true),
+        (16, 0, 900, RecordType.expense, false),
+      ]) {
+        final id = await repository.addTransaction(
+          TransactionDraft(
+            type: type,
+            occurredAt: DateTime(2028, month, day, hour),
+            amount: amount,
+            categoryId: category.id,
+            paymentMethodId: method.id,
+          ),
+        );
+        if (deleted) await repository.softDeleteTransaction(id);
+      }
+    }
+
+    final report = await repository.getReport(DateTime(2028, 3), today: today);
+    expect(report.totalExpense, 2000);
+    expect(report.comparisonExpense, 1100);
+    expect(report.previousMonthExpense, 1100);
+    expect(report.previousComparisonEndDay, 15);
+
+    final future = await repository.getReport(DateTime(2028, 4), today: today);
+    expect(future.comparisonExpense, isNull);
+    expect(future.previousMonthExpense, 0);
   });
 }

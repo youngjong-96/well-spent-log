@@ -37,6 +37,98 @@ void main() {
 
   setUpAll(() => initializeDateFormatting('ko_KR'));
 
+  testWidgets(
+    'loading, failure, retry and form share the initial sheet height',
+    (tester) async {
+      final repository = _FakeSpendingRepository()
+        ..categoryGate = Completer<void>();
+      addTearDown(repository.dispose);
+      await _openExpenseForm(
+        tester,
+        repository: repository,
+        theme: AppTheme.light,
+        settle: false,
+      );
+      final sheet = find.byType(DraggableScrollableSheet);
+      final height = tester.getSize(sheet).height;
+      expect(
+        height,
+        closeTo(
+          tester.renderObject<RenderBox>(sheet).constraints.maxHeight * .92,
+          .01,
+        ),
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(
+        repository.started,
+        unorderedEquals([
+          'categories',
+          'methods',
+          'templates',
+          'recent',
+          'selection',
+        ]),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      repository.categoryGate!.completeError(StateError('load failed'));
+      await tester.pumpAndSettle();
+      expect(find.text('입력 정보를 불러오지 못했어요.'), findsOneWidget);
+      expect(tester.getSize(sheet).height, height);
+      expect(tester.testTextInput.isVisible, isFalse);
+      repository.categoryGate = Completer<void>();
+      await tester.tap(find.text('다시 시도'));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      repository.categoryGate!.complete();
+      await tester.pumpAndSettle();
+      expect(tester.getSize(sheet).height, height);
+      expect(_textField('금액', tester).focusNode!.hasFocus, isTrue);
+    },
+  );
+
+  testWidgets('amount waits for the sheet opening animation', (tester) async {
+    final repository = _FakeSpendingRepository();
+    addTearDown(repository.dispose);
+    await _openExpenseForm(
+      tester,
+      repository: repository,
+      theme: AppTheme.light,
+      settle: false,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    final route = ModalRoute.of(
+      tester.element(find.byType(TransactionFormSheet)),
+    )!;
+    expect(route.animation!.status, AnimationStatus.forward);
+    final focus = _textField('금액', tester).focusNode!;
+    expect(focus.hasFocus, isFalse);
+    await tester.pumpAndSettle();
+    expect(route.animation!.isCompleted, isTrue);
+    expect(focus.hasFocus, isTrue);
+  });
+
+  testWidgets('opening does not take focus back from memo', (tester) async {
+    final repository = _FakeSpendingRepository();
+    addTearDown(repository.dispose);
+    await _openExpenseForm(
+      tester,
+      repository: repository,
+      theme: AppTheme.light,
+      settle: false,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    final memo = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .elementAt(1)
+        .focusNode!;
+    memo.requestFocus();
+    await tester.pump();
+    expect(memo.hasFocus, isTrue);
+    await tester.pumpAndSettle();
+    expect(memo.hasFocus, isTrue);
+  });
+
   testWidgets('PIN settings can retry a secure storage read failure', (
     tester,
   ) async {
@@ -72,6 +164,7 @@ void main() {
         theme: AppTheme.light,
         record: record,
       );
+      expect(_textField('금액', tester).focusNode!.hasFocus, isTrue);
       final dropdowns = tester
           .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
           .toList();
@@ -607,7 +700,11 @@ void main() {
       repository: repository,
       theme: AppTheme.dark,
     );
-    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    for (final inset in [80.0, 160.0, 240.0, 320.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
     final save = find.widgetWithText(FilledButton, '저장');
     final amount = find.byType(TextFormField).first;
@@ -705,6 +802,7 @@ Future<void> _openExpenseForm(
   WidgetTester tester, {
   required FinanceRepository repository,
   required ThemeData theme,
+  bool settle = true,
   double textScale = 1,
   TransactionRecord? record,
 }) async {
@@ -738,7 +836,8 @@ Future<void> _openExpenseForm(
     ),
   );
   await tester.tap(find.text('open'));
-  await tester.pumpAndSettle();
+  await tester.pump();
+  if (settle) await tester.pumpAndSettle();
 }
 
 TextField _textField(String label, WidgetTester tester) {
@@ -768,6 +867,8 @@ class _RetryLockService extends LockService {
 }
 
 class _FakeSpendingRepository extends FinanceRepository {
+  Completer<void>? categoryGate;
+  final started = <String>[];
   _FakeSpendingRepository()
     : super(
         database: AppDatabase(
@@ -809,13 +910,16 @@ class _FakeSpendingRepository extends FinanceRepository {
   @override
   Future<List<PaymentMethod>> listPaymentMethods({
     bool includeInactive = false,
-  }) async => [
-    ..._methods,
-    if (includeInactive && includeHiddenOptions) ...const [
-      PaymentMethod(id: 2, name: 'Original method', isActive: false),
-      PaymentMethod(id: 3, name: 'Other hidden method', isActive: false),
-    ],
-  ];
+  }) async {
+    started.add('methods');
+    return [
+      ..._methods,
+      if (includeInactive && includeHiddenOptions) ...const [
+        PaymentMethod(id: 2, name: 'Original method', isActive: false),
+        PaymentMethod(id: 3, name: 'Other hidden method', isActive: false),
+      ],
+    ];
+  }
 
   @override
   Future<List<HiddenPaymentMethod>> listHiddenPaymentMethods() async => [];
@@ -837,6 +941,9 @@ class _FakeSpendingRepository extends FinanceRepository {
   Future<List<SpendingCategory>> listCategories({
     bool includeInactive = false,
   }) async {
+    started.add('categories');
+    await categoryGate?.future;
+
     return [
       const SpendingCategory(
         id: 1,
@@ -868,6 +975,8 @@ class _FakeSpendingRepository extends FinanceRepository {
   Future<List<ExpenseTemplate>> listTemplates({
     bool includeUnavailable = false,
   }) async {
+    started.add('templates');
+
     return const [];
   }
 
@@ -879,11 +988,16 @@ class _FakeSpendingRepository extends FinanceRepository {
     bool includeDeleted = false,
     int? limit,
   }) async {
+    started.add('recent');
+
     return transactions;
   }
 
   @override
-  Future<(int?, int?)> getLastExpenseSelection() async => (1, 1);
+  Future<(int?, int?)> getLastExpenseSelection() async {
+    started.add('selection');
+    return (1, 1);
+  }
 
   @override
   Future<int> addTransaction(TransactionDraft draft) async {

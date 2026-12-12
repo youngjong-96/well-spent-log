@@ -175,6 +175,34 @@ final monthTransactionsProvider =
           );
     });
 
+typedef TransactionRange = ({
+  DateTime start,
+  DateTime endExclusive,
+  String query,
+});
+
+final rangeTransactionsProvider = FutureProvider.autoDispose
+    .family<List<TransactionRecord>, TransactionRange>((ref, range) {
+      ref.watch(dataRevisionProvider);
+      final repository = ref.watch(financeRepositoryProvider);
+      return range.query.isEmpty
+          ? repository.listTransactions(
+              start: range.start,
+              endExclusive: range.endExclusive,
+            )
+          : repository.searchTransactions(
+              range.query,
+              start: range.start,
+              endExclusive: range.endExclusive,
+            );
+    });
+
+final allPeriodTransactionSearchProvider = FutureProvider.autoDispose
+    .family<List<TransactionRecord>, String>((ref, query) async {
+      ref.watch(dataRevisionProvider);
+      return ref.watch(financeRepositoryProvider).searchTransactions(query);
+    });
+
 final reportProvider = FutureProvider.family<ReportSummary, DateTime>((
   ref,
   month,

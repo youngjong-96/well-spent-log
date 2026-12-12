@@ -9,6 +9,7 @@ import '../../domain/models/category_colors.dart';
 import '../../domain/models/home_summary.dart';
 import '../../domain/models/managed_name.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/category_icon_badge.dart';
 import '../../shared/widgets/budget_progress_tile.dart';
 
 import 'hidden_item_widgets.dart';
@@ -89,7 +90,11 @@ class CategoryBudgetScreen extends ConsumerWidget {
                   items: [
                     for (final item in hidden)
                       HiddenItemTile(
-                        leading: _CategoryColorDot(item.category.colorHex),
+                        leading: CategoryIconBadge(
+                          name: item.category.name,
+                          colorHex: item.category.colorHex,
+                          size: 32,
+                        ),
                         name: item.category.name,
                         transactionCount: item.transactionCount,
                         onRestore: () =>
@@ -448,7 +453,11 @@ class _CategoryBudgetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       minTileHeight: 68,
-      leading: _CategoryColorDot(category.colorHex),
+      leading: CategoryIconBadge(
+        name: category.name,
+        colorHex: category.colorHex,
+        size: 32,
+      ),
       title: Text(category.name),
       subtitle: Text(budgetAmount == 0 ? '예산 미설정' : formatWon(budgetAmount)),
       onTap: onBudgetTap,
@@ -459,28 +468,6 @@ class _CategoryBudgetTile extends StatelessWidget {
           PopupMenuItem(value: 'edit', child: Text('수정')),
           PopupMenuItem(value: 'delete', child: Text('삭제')),
         ],
-      ),
-    );
-  }
-}
-
-class _CategoryColorDot extends StatelessWidget {
-  const _CategoryColorDot(this.colorHex);
-
-  final String colorHex;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 18,
-      height: 18,
-      decoration: BoxDecoration(
-        color: visibleForeground(
-          colorFromHex(colorHex),
-          Theme.of(context).scaffoldBackgroundColor,
-          Theme.of(context).colorScheme.primary,
-        ),
-        shape: BoxShape.circle,
       ),
     );
   }

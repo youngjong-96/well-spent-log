@@ -8,6 +8,7 @@ import '../../application/providers.dart';
 import '../../domain/models/report_summary.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/month_picker_sheet.dart';
 
 enum _ReportMode { month, year }
 
@@ -63,9 +64,9 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: SliverToBoxAdapter(
             child: _PeriodNavigator(
-              label: _mode == _ReportMode.month
-                  ? formatMonth(_month)
-                  : '${_month.year}년',
+              month: _month,
+              yearOnly: _mode == _ReportMode.year,
+              onSelected: (date) => setState(() => _month = date),
               onPrevious: () => _movePeriod(-1),
               onNext: () => _movePeriod(1),
             ),
@@ -90,12 +91,16 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
 
 class _PeriodNavigator extends StatelessWidget {
   const _PeriodNavigator({
-    required this.label,
+    required this.month,
+    required this.yearOnly,
+    required this.onSelected,
     required this.onPrevious,
     required this.onNext,
   });
 
-  final String label;
+  final DateTime month;
+  final bool yearOnly;
+  final ValueChanged<DateTime> onSelected;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
 
@@ -109,12 +114,11 @@ class _PeriodNavigator extends StatelessWidget {
           onPressed: onPrevious,
           icon: const Icon(Icons.chevron_left),
         ),
-        SizedBox(
-          width: 132,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
+        Flexible(
+          child: MonthPickerButton(
+            month: month,
+            onSelected: onSelected,
+            yearOnly: yearOnly,
           ),
         ),
         IconButton(
@@ -386,9 +390,14 @@ class _InsightCards extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final previous = data.previousMonthExpense;
-    final difference = data.totalExpense - previous;
+    final comparedExpense = data.comparisonExpense;
+    final previousEndDay = data.previousComparisonEndDay;
+    final difference = (comparedExpense ?? 0) - previous;
+    final noPreviousExpense = previousEndDay == null
+        ? '전월 지출 없음'
+        : '지난달 같은 기간 지출 없음';
     final comparison = previous == 0
-        ? (data.totalExpense == 0 ? '변화 없음' : '전월 지출 없음')
+        ? (comparedExpense == 0 ? '변화 없음' : noPreviousExpense)
         : '${((difference.abs() / previous.abs()) * 100).round()}% '
               '${difference >= 0 ? '증가' : '감소'}';
     final now = DateTime.now();
@@ -411,9 +420,14 @@ class _InsightCards extends StatelessWidget {
       children: [
         _InsightCard(
           icon: Icons.compare_arrows,
-          label: '전월 대비',
-          value: comparison,
-          description: formatWon(difference, signed: true),
+          label: previousEndDay == null ? '전월 대비' : '지난달 같은 기간 대비',
+          value: comparedExpense == null ? '아직 시작하지 않은 달이에요' : comparison,
+          description: comparedExpense == null
+              ? null
+              : formatWon(difference, signed: true),
+          caption: previousEndDay == null
+              ? null
+              : '지난달 1일~$previousEndDay일과 비교해요',
         ),
         const SizedBox(height: 8),
         _InsightCard(
@@ -444,12 +458,14 @@ class _InsightCard extends StatelessWidget {
     required this.label,
     required this.value,
     required this.description,
+    this.caption,
   });
 
   final IconData icon;
   final String label;
   final String value;
-  final String description;
+  final String? description;
+  final String? caption;
 
   @override
   Widget build(BuildContext context) {
@@ -476,17 +492,21 @@ class _InsightCard extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+                if (caption case final text?)
+                  Text(text, style: Theme.of(context).textTheme.bodySmall),
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: Text(
-              description,
-              textAlign: TextAlign.end,
-              style: Theme.of(context).textTheme.bodySmall,
+          if (description case final text?) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                text,
+                textAlign: TextAlign.end,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

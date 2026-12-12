@@ -5,9 +5,11 @@ import '../../application/providers.dart';
 import '../../domain/usecases/calculate_weekly_totals.dart';
 import '../transaction/transaction_form_sheet.dart';
 import '../../domain/models/transaction_record.dart';
+import '../../shared/category_palette.dart';
 import '../../shared/formatters.dart';
+import '../../shared/widgets/month_picker_sheet.dart';
 import '../../shared/widgets/transaction_list_tile.dart';
-import '../../shared/widgets/undo_snack_bar.dart';
+import '../../shared/widgets/transaction_undo_flow.dart';
 
 class CalendarScreen extends ConsumerStatefulWidget {
   const CalendarScreen({
@@ -95,12 +97,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                         onPressed: () => _moveMonth(-1),
                         icon: const Icon(Icons.chevron_left),
                       ),
-                      SizedBox(
-                        width: 108,
-                        child: Text(
-                          formatMonth(_month),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.titleMedium,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 128),
+                        child: MonthPickerButton(
+                          month: _month,
+                          onSelected: _selectMonth,
                         ),
                       ),
                       IconButton(
@@ -170,9 +171,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
   }
 
-  void _moveMonth(int offset) {
+  void _moveMonth(int offset) =>
+      _selectMonth(DateTime(_month.year, _month.month + offset));
+
+  void _selectMonth(DateTime month) {
     setState(() {
-      _month = DateTime(_month.year, _month.month + offset);
+      _month = month;
       _selectedDate = _month;
     });
     widget.onMonthChanged?.call(_month);
@@ -187,83 +191,13 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     widget.onMonthChanged?.call(_month);
   }
 
-  Future<void> _deleteRecord(TransactionRecord record) async {
-    final confirmed = await showDialog<bool>(
+  Future<void> _deleteRecord(TransactionRecord record) {
+    final repository = ref.read(financeRepositoryProvider);
+    return confirmTransactionDeletion(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('삭제할까요?'),
-        content: const Text('삭제한 내역은 2개월 동안 되돌릴 수 있습니다.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('취소'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('삭제'),
-          ),
-        ],
-      ),
+      delete: () => repository.softDeleteTransaction(record.id),
+      restore: () => repository.restoreTransaction(record.id),
     );
-    if (confirmed != true || !mounted) {
-      return;
-    }
-    await _performDelete(record);
-  }
-
-  Future<void> _performDelete(TransactionRecord record) async {
-    try {
-      await ref
-          .read(financeRepositoryProvider)
-          .softDeleteTransaction(record.id);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('삭제하지 못했어요.'),
-            action: SnackBarAction(
-              label: '다시 시도',
-              onPressed: () => _performDelete(record),
-            ),
-          ),
-        );
-      return;
-    }
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        buildUndoSnackBar(
-          content: const Text('삭제했어요'),
-          action: SnackBarAction(
-            label: '되돌리기',
-            onPressed: () => _restoreRecord(record),
-          ),
-        ),
-      );
-  }
-
-  Future<void> _restoreRecord(TransactionRecord record) async {
-    try {
-      await ref.read(financeRepositoryProvider).restoreTransaction(record.id);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: const Text('내역을 되돌리지 못했어요.'),
-            action: SnackBarAction(
-              label: '다시 시도',
-              onPressed: () => _restoreRecord(record),
-            ),
-          ),
-        );
-    }
   }
 }
 
@@ -334,8 +268,18 @@ class _MonthCalendar extends StatelessWidget {
               (sum, record) => sum - record.signedAmount,
             );
             final colors = dayRecords
-                .where((record) => record.categoryColorHex != null)
-                .map((record) => record.categoryColorHex!)
+                .where(
+                  (record) =>
+                      record.categoryName != null ||
+                      record.categoryColorHex != null,
+                )
+                .map(
+                  (record) => categoryBadgeColors(
+                    name: record.categoryName,
+                    colorHex: record.categoryColorHex,
+                    brightness: Theme.of(context).brightness,
+                  ).foreground,
+                )
                 .toSet()
                 .take(3)
                 .toList();
@@ -403,7 +347,7 @@ class _MonthCalendar extends StatelessWidget {
                               margin: const EdgeInsets.symmetric(horizontal: 1),
                               decoration: BoxDecoration(
                                 color: visibleForeground(
-                                  colorFromHex(color),
+                                  color,
                                   selected
                                       ? Theme.of(
                                           context,

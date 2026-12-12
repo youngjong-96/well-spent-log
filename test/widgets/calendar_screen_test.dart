@@ -73,6 +73,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(formatMonth(nextMonth)), findsOneWidget);
 
+    await tester.tap(find.text(formatMonth(nextMonth)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('이전 연도'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3월'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(formatMonth(DateTime(nextMonth.year - 1, 3))),
+      findsOneWidget,
+    );
     await tester.tap(find.widgetWithText(TextButton, '오늘'));
     await tester.pumpAndSettle();
     expect(find.text(formatMonth(currentMonth)), findsOneWidget);

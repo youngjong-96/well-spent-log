@@ -20,7 +20,9 @@ class DailyAmount {
 class ReportSummary {
   const ReportSummary({
     required this.totalExpense,
+    required this.comparisonExpense,
     required this.previousMonthExpense,
+    this.previousComparisonEndDay,
     required this.remainingBudget,
     required this.period,
     required this.budgetUsages,
@@ -30,7 +32,9 @@ class ReportSummary {
   });
 
   final int totalExpense;
+  final int? comparisonExpense;
   final int previousMonthExpense;
+  final int? previousComparisonEndDay;
   final int remainingBudget;
   final BudgetPeriodRange period;
   final List<BudgetUsage> budgetUsages;
