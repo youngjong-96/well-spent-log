@@ -33,6 +33,51 @@ class _Alerts extends NotificationService {
 }
 
 void main() {
+  test('CSV protects text fields and keeps signed amounts numeric', () {
+    for (final prefix in ['=', '+', '-', '@', '\t', '\r']) {
+      for (final space in ['', '  ']) {
+        final value = '$space${prefix}1 추가 주문';
+        final safe = '"\'$value"';
+        expect(
+          csvTransactionRow(
+            occurredAt: '날짜 미상',
+            label: value,
+            amount: -12345,
+            category: value,
+            paymentMethod: value,
+            memo: value,
+          ),
+          '"날짜 미상",$safe,"-12345",$safe,$safe,$safe',
+        );
+      }
+    }
+  });
+
+  test('CSV preserves wall time and converts zoned dates to local minutes', () {
+    final local = DateTime(2026, 12, 12, 13, 4, 12);
+    for (final date in [
+      '2026-12-12T13:04:12.000',
+      local.toUtc().toIso8601String(),
+      local
+          .toUtc()
+          .add(const Duration(hours: 9))
+          .toIso8601String()
+          .replaceFirst('Z', '+09:00'),
+    ]) {
+      expect(
+        csvTransactionRow(
+          occurredAt: date,
+          label: '환불',
+          amount: 12345,
+          category: '식비',
+          paymentMethod: '카드',
+          memo: ' 점심 + 커피',
+        ),
+        '"2026-12-12 13:04","환불","12345","식비","카드"," 점심 + 커피"',
+      );
+    }
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   late AppDatabase database;
@@ -481,6 +526,8 @@ void main() {
       );
       final csv = await backup.createCsvExport();
       final expectedBytes = await csv.readAsBytes();
+      expect(expectedBytes.take(3), [0xef, 0xbb, 0xbf]);
+      expect(utf8.decode(expectedBytes), startsWith('날짜,구분,금액,카테고리,결제수단,메모\n'));
       final zip = await backup.createCsvZipExport();
       final archive = ZipDecoder().decodeBytes(
         await zip.readAsBytes(),
