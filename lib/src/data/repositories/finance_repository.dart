@@ -206,12 +206,43 @@ class FinanceRepository {
   }) =>
       _listTransactions(start: start, endExclusive: endExclusive, query: query);
 
+  // Existing links can outlive the expense in the trash. Only this lookup
+  // includes deleted rows, so they can be identified and unlinked.
+  Future<TransactionRecord?> getRefundSourceExpense(int id) async {
+    final db = await _database.database;
+    final rows = await db.rawQuery(
+      '$_transactionSelect WHERE t.id = ? AND t.type = ?',
+      [id, RecordType.expense.name],
+    );
+    return rows.isEmpty ? null : TransactionRecord.fromMap(rows.single);
+  }
+
+  Future<List<TransactionRecord>> listRefundSourceExpenses({
+    String query = '',
+    DateTime? now,
+  }) {
+    final today = now ?? DateTime.now();
+    final lastDay = DateTime(today.year, today.month - 2, 0);
+    final since = DateTime(
+      lastDay.year,
+      lastDay.month,
+      today.day.clamp(1, lastDay.day),
+    );
+    return _listTransactions(
+      type: RecordType.expense,
+      start: query.trim().isEmpty ? since : null,
+      query: query,
+      searchAmount: true,
+    );
+  }
+
   Future<List<TransactionRecord>> _listTransactions({
     DateTime? start,
     DateTime? endExclusive,
     int? limit,
     RecordType? type,
     String query = '',
+    bool searchAmount = false,
   }) async {
     final db = await _database.database;
     final where = <String>['t.deleted_at IS NULL'];
@@ -235,12 +266,20 @@ class FinanceRepository {
           .replaceAll('%', '!%')
           .replaceAll('_', '!_');
       final pattern = '%$escaped%';
+      final digits = normalizedQuery.replaceAll(',', '');
+      final matchAmount = searchAmount && RegExp(r'^[0-9]+$').hasMatch(digits);
       where.add('''
         (t.memo LIKE ? ESCAPE '!'
           OR c.name LIKE ? ESCAPE '!'
-          OR pm.name LIKE ? ESCAPE '!')
+          OR pm.name LIKE ? ESCAPE '!'
+          ${matchAmount ? 'OR CAST(t.amount AS TEXT) LIKE ?' : ''})
       ''');
-      arguments.addAll([pattern, pattern, pattern]);
+      arguments.addAll([
+        pattern,
+        pattern,
+        pattern,
+        if (matchAmount) '%$digits%',
+      ]);
     }
     final rows = await db.rawQuery('''
       $_transactionSelect

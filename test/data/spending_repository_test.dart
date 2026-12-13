@@ -74,6 +74,55 @@ void main() {
   );
 
   test(
+    'refund sources clamp month ends and search all active expenses',
+    () async {
+      final now = DateTime(2026, 5, 31, 18);
+      Future<int> add(DateTime date, String memo) => repository.addTransaction(
+        TransactionDraft(
+          type: RecordType.expense,
+          occurredAt: date,
+          amount: 123456,
+          categoryId: 1,
+          paymentMethodId: 1,
+          memo: memo,
+        ),
+      );
+      final old = await add(DateTime(2026, 2, 27, 23, 59), '지난!%_');
+      final edge = await add(DateTime(2026, 2, 28), '경계');
+      final latest = await add(now, '최근');
+      final deleted = await add(now, '지난!%_');
+      await repository.softDeleteTransaction(deleted);
+      final refund = await repository.addTransaction(
+        draft(100, type: RecordType.refund, source: old),
+      );
+      Future<List<int>> ids([String query = '']) async =>
+          (await repository.listRefundSourceExpenses(
+            now: now,
+            query: query,
+          )).map((item) => item.id).toList();
+      expect(await ids('  '), [latest, edge]);
+      expect(await ids('지난'), [old]);
+      expect(await ids('!%_'), [old]);
+      expect(await ids('%'), [old]);
+      expect(await ids('_'), [old]);
+      final linked = (await repository.getRefundSourceExpense(old))!;
+      for (final query in [
+        linked.categoryName!,
+        linked.paymentMethodName!,
+        '23,45',
+        '2345',
+      ]) {
+        expect(await ids(query), [latest, edge, old]);
+      }
+      expect(
+        (await repository.getRefundSourceExpense(deleted))!.isDeleted,
+        isTrue,
+      );
+      expect(await repository.getRefundSourceExpense(refund), isNull);
+    },
+  );
+
+  test(
     'expense edits, refunds, delete and restore work without accounts',
     () async {
       final db = await database.database;

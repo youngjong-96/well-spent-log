@@ -14,6 +14,7 @@ import '../../shared/widgets/category_icon_badge.dart';
 import '../../shared/widgets/transaction_undo_flow.dart';
 import '../onboarding/first_record_tour.dart';
 import '../onboarding/onboarding_style.dart';
+import 'refund_source_picker_sheet.dart';
 
 class TransactionFormSheet extends ConsumerStatefulWidget {
   const TransactionFormSheet({
@@ -91,6 +92,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   int? _categoryId;
   int? _paymentMethodId;
   int? _refundedExpenseId;
+  TransactionRecord? _refundSource;
   bool _isRefund = false;
   bool _saving = false;
   final _amountKey = GlobalKey();
@@ -168,12 +170,15 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
       repository.listCategories(includeInactive: record != null),
       repository.listPaymentMethods(includeInactive: record != null),
       repository.listTemplates(),
-      repository.listTransactions(
-        limit: record == null ? 6 : null,
-        type: RecordType.expense,
-      ),
+      if (record == null)
+        repository.listTransactions(limit: 6, type: RecordType.expense)
+      else
+        Future.value(<TransactionRecord>[]),
       repository.getLastExpenseSelection(),
     ]);
+    if (record?.refundedExpenseId case final int id) {
+      _refundSource = await repository.getRefundSourceExpense(id);
+    }
     final categories = allCategories
         .where(
           (category) => category.isActive || category.id == record?.categoryId,
@@ -189,10 +194,8 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     final recentExpenses = recentExpenseCandidates
         .where(
           (candidate) =>
-              candidate.id != record?.id &&
-              (candidate.id == record?.refundedExpenseId ||
-                  (categoryIds.contains(candidate.categoryId) &&
-                      paymentMethodIds.contains(candidate.paymentMethodId))),
+              categoryIds.contains(candidate.categoryId) &&
+              paymentMethodIds.contains(candidate.paymentMethodId),
         )
         .toList();
 
@@ -525,36 +528,28 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
                                 ),
                                 if (_isRefund) ...[
                                   const SizedBox(height: 12),
-                                  DropdownButtonFormField<int>(
-                                    isExpanded: true,
+                                  InkWell(
                                     focusNode: _refundFocus,
-                                    initialValue:
-                                        options.recentExpenses.any(
-                                          (r) => r.id == _refundedExpenseId,
-                                        )
-                                        ? _refundedExpenseId
-                                        : null,
-                                    decoration: const InputDecoration(
-                                      labelText: '원 지출 연결 (선택)',
-                                      prefixIcon: Icon(Icons.link),
-                                    ),
-                                    items: [
-                                      for (final record
-                                          in options.recentExpenses)
-                                        DropdownMenuItem(
-                                          value: record.id,
-                                          child: Text(
-                                            '${record.memo.isEmpty ? record.categoryName : record.memo}'
-                                            ' · ${formatWon(record.amount)}',
-                                          ),
+                                    onTap: _pickRefundSource,
+                                    child: InputDecorator(
+                                      decoration: InputDecoration(
+                                        labelText: '원 지출 연결 (선택)',
+                                        prefixIcon: const Icon(Icons.link),
+                                        suffixIcon: const Icon(
+                                          Icons.chevron_right,
                                         ),
-                                    ],
-                                    onTap: _dismissKeyboard,
-                                    onChanged: (value) {
-                                      setState(
-                                        () => _refundedExpenseId = value,
-                                      );
-                                    },
+                                        helperMaxLines: 3,
+                                        helperText:
+                                            _refundSource?.isDeleted == true
+                                            ? '삭제된 지출이에요. 연결을 해제하거나 다른 지출을 골라 주세요.'
+                                            : null,
+                                      ),
+                                      child: Text(
+                                        _refundSource == null
+                                            ? '선택 안 함'
+                                            : refundSourceLabel(_refundSource!),
+                                      ),
+                                    ),
                                   ),
                                 ],
                               ],
@@ -1032,6 +1027,21 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     if (selected != null && mounted) {
       setState(() => _date = selected);
     }
+  }
+
+  Future<void> _pickRefundSource() async {
+    _dismissKeyboard();
+    final result = await showRefundSourcePickerSheet(
+      context,
+      repository: ref.read(financeRepositoryProvider),
+      selected: _refundSource,
+      excludeId: widget.record?.id,
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _refundSource = result.expense;
+      _refundedExpenseId = result.expense?.id;
+    });
   }
 
   void _dismissKeyboard() {

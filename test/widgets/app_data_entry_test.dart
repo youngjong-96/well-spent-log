@@ -734,43 +734,140 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('환불 확인 단계에서도 원 지출 연결을 유지한다', (tester) async {
+  final old = TransactionRecord(
+    id: 7,
+    type: RecordType.expense,
+    occurredAt: DateTime(2020, 1, 1),
+    amount: 3000,
+    memo: '지난 커피',
+    categoryId: 1,
+    categoryName: '식비',
+    paymentMethodId: 1,
+    paymentMethodName: '카드',
+  );
+  late final label =
+      '${formatShortDate(old.occurredAt)} · 지난 커피 · ${formatWon(old.amount)}';
+
+  for (final editing in [false, true]) {
+    testWidgets('환불 원 지출 검색과 연결 해제 (수정: $editing)', (tester) async {
+      final repository = _FakeSpendingRepository()
+        ..transactions = [
+          TransactionRecord(
+            id: 8,
+            type: RecordType.expense,
+            occurredAt: DateTime.now(),
+            amount: 5000,
+            memo: '',
+            categoryName: '교통',
+          ),
+          old,
+        ];
+      addTearDown(repository.dispose);
+      await tester.binding.setSurfaceSize(const Size(320, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await _openExpenseForm(
+        tester,
+        repository: repository,
+        theme: editing ? AppTheme.light : AppTheme.dark,
+        textScale: 1.5,
+        record: editing
+            ? TransactionRecord(
+                id: 9,
+                type: RecordType.refund,
+                occurredAt: DateTime.now(),
+                amount: 1000,
+                memo: '',
+                categoryId: 1,
+                paymentMethodId: 1,
+                refundedExpenseId: old.id,
+              )
+            : null,
+      );
+
+      Future<void> tap(String text) async {
+        final target = find.text(text).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      if (!editing) {
+        await tester.enterText(find.byType(TextField).first, '1000');
+        await tap('메모 입력');
+        await tap('분류·결제 확인');
+        await tap('환불/취소');
+        await tap('선택 안 함');
+        expect(find.text('교통'), findsOneWidget);
+        expect(find.widgetWithText(ListTile, '지난 커피'), findsNothing);
+        final search = find.byType(TextField).last;
+        await tester.enterText(search, '없음');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(find.text('검색 결과가 없어요'), findsOneWidget);
+        await tester.enterText(search, '지난');
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        await tap('지난 커피');
+      }
+      expect(find.text('원 지출 연결 (선택)'), findsOneWidget);
+      await tap(label);
+      final tile = find.widgetWithText(ListTile, '지난 커피');
+      expect(tester.widget<ListTile>(tile).selected, isTrue);
+      expect(
+        find.descendant(of: tile, matching: find.byIcon(Icons.check)),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tap(label);
+      await tap('연결 안 함');
+      expect(find.text('선택 안 함'), findsOneWidget);
+      if (!editing) {
+        await tap('선택 안 함');
+        await tap('교통');
+        await tap('저장');
+        expect(repository.savedTransactions.single.refundedExpenseId, 8);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('삭제된 원 지출은 폼에만 남고 다시 고를 수 없다', (tester) async {
     final repository = _FakeSpendingRepository()
       ..transactions = [
         TransactionRecord(
           id: 7,
           type: RecordType.expense,
-          occurredAt: DateTime(2026, 11, 1),
-          amount: 3000,
-          memo: '커피',
-          categoryId: 1,
-          categoryName: '식비',
-          paymentMethodId: 1,
+          occurredAt: old.occurredAt,
+          amount: old.amount,
+          memo: old.memo,
+          deletedAt: DateTime.now(),
         ),
       ];
     addTearDown(repository.dispose);
     await _openExpenseForm(
       tester,
       repository: repository,
-      theme: AppTheme.dark,
-    );
-
-    await tester.tap(find.widgetWithText(OutlinedButton, '메모 입력'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(OutlinedButton, '분류·결제 확인'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('환불/취소'));
-    await tester.pumpAndSettle();
-    expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is DropdownButtonFormField<int> &&
-            widget.decoration.labelText == '원 지출 연결 (선택)',
+      theme: AppTheme.light,
+      record: TransactionRecord(
+        id: 9,
+        type: RecordType.refund,
+        occurredAt: DateTime.now(),
+        amount: 1000,
+        memo: '',
+        categoryId: 1,
+        paymentMethodId: 1,
+        refundedExpenseId: 7,
       ),
-      findsOneWidget,
     );
-    expect(find.widgetWithText(FilledButton, '저장'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text(label));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('삭제된 지출이에요'), findsOneWidget);
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+    expect(find.text('최근 3개월 지출이 없어요'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, old.memo), findsNothing);
   });
 
   testWidgets('좁은 화면과 큰 글자에서도 단계 안내와 저장이 겹치지 않는다', (tester) async {
@@ -979,6 +1076,22 @@ class _FakeSpendingRepository extends FinanceRepository {
 
     return const [];
   }
+
+  @override
+  Future<TransactionRecord?> getRefundSourceExpense(int id) async =>
+      transactions.where((item) => item.id == id).firstOrNull;
+
+  @override
+  Future<List<TransactionRecord>> listRefundSourceExpenses({
+    String query = '',
+    DateTime? now,
+  }) async => transactions
+      .where(
+        (item) => query.isEmpty
+            ? item.occurredAt.year == DateTime.now().year
+            : item.memo.contains(query),
+      )
+      .toList();
 
   @override
   Future<List<TransactionRecord>> listTransactions({
