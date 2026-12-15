@@ -33,13 +33,60 @@ class _Alerts extends NotificationService {
 }
 
 void main() {
+  test('CSV protects text fields and keeps signed amounts numeric', () {
+    for (final prefix in ['=', '+', '-', '@', '\t', '\r']) {
+      for (final space in ['', '  ']) {
+        final value = '$space${prefix}1 추가 주문';
+        final safe = '"\'$value"';
+        expect(
+          csvTransactionRow(
+            occurredAt: '날짜 미상',
+            label: value,
+            amount: -12345,
+            category: value,
+            paymentMethod: value,
+            memo: value,
+          ),
+          '"날짜 미상",$safe,"-12345",$safe,$safe,$safe',
+        );
+      }
+    }
+  });
+
+  test('CSV preserves wall time and converts zoned dates to local minutes', () {
+    final local = DateTime(2026, 12, 12, 13, 4, 12);
+    for (final date in [
+      '2026-12-12T13:04:12.000',
+      local.toUtc().toIso8601String(),
+      local
+          .toUtc()
+          .add(const Duration(hours: 9))
+          .toIso8601String()
+          .replaceFirst('Z', '+09:00'),
+    ]) {
+      expect(
+        csvTransactionRow(
+          occurredAt: date,
+          label: '환불',
+          amount: 12345,
+          category: '식비',
+          paymentMethod: '카드',
+          memo: ' 점심 + 커피',
+        ),
+        '"2026-12-12 13:04","환불","12345","식비","카드"," 점심 + 커피"',
+      );
+    }
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   late AppDatabase database;
   late FinanceRepository repository;
   late _Alerts alerts;
   final month = DateTime(2026, 11);
+  late DateTime alertNow;
   setUp(() async {
+    alertNow = month;
     SharedPreferences.setMockInitialValues({});
     database = AppDatabase(
       factory: databaseFactoryFfi,
@@ -50,6 +97,7 @@ void main() {
       database: database,
       settingsStore: SettingsStore(),
       notificationService: alerts,
+      alertClock: () => alertNow,
     );
     await repository.initialize();
   });
@@ -64,13 +112,63 @@ void main() {
     int? source,
     int method = 1,
     int category = 1,
+    DateTime? date,
   }) => TransactionDraft(
     type: type,
-    occurredAt: month,
+    occurredAt: date ?? month,
     amount: amount,
     categoryId: category,
     paymentMethodId: method,
     refundedExpenseId: source,
+  );
+
+  test(
+    'refund sources clamp month ends and search all active expenses',
+    () async {
+      final now = DateTime(2026, 5, 31, 18);
+      Future<int> add(DateTime date, String memo) => repository.addTransaction(
+        TransactionDraft(
+          type: RecordType.expense,
+          occurredAt: date,
+          amount: 123456,
+          categoryId: 1,
+          paymentMethodId: 1,
+          memo: memo,
+        ),
+      );
+      final old = await add(DateTime(2026, 2, 27, 23, 59), '지난!%_');
+      final edge = await add(DateTime(2026, 2, 28), '경계');
+      final latest = await add(now, '최근');
+      final deleted = await add(now, '지난!%_');
+      await repository.softDeleteTransaction(deleted);
+      final refund = await repository.addTransaction(
+        draft(100, type: RecordType.refund, source: old),
+      );
+      Future<List<int>> ids([String query = '']) async =>
+          (await repository.listRefundSourceExpenses(
+            now: now,
+            query: query,
+          )).map((item) => item.id).toList();
+      expect(await ids('  '), [latest, edge]);
+      expect(await ids('지난'), [old]);
+      expect(await ids('!%_'), [old]);
+      expect(await ids('%'), [old]);
+      expect(await ids('_'), [old]);
+      final linked = (await repository.getRefundSourceExpense(old))!;
+      for (final query in [
+        linked.categoryName!,
+        linked.paymentMethodName!,
+        '23,45',
+        '2345',
+      ]) {
+        expect(await ids(query), [latest, edge, old]);
+      }
+      expect(
+        (await repository.getRefundSourceExpense(deleted))!.isDeleted,
+        isTrue,
+      );
+      expect(await repository.getRefundSourceExpense(refund), isNull);
+    },
   );
 
   test(
@@ -181,6 +279,78 @@ void main() {
     final rows = await db.query('alert_history', orderBy: 'threshold');
     return rows.map((row) => row['threshold']).toList();
   }
+
+  final past = DateTime(2026, 10, 31);
+  for (final date in [past, DateTime(2026, 12), DateTime(2025, 11)]) {
+    test('adding outside the current month skips alerts for $date', () async {
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: date);
+      await repository.addTransaction(draft(8000, date: date));
+      expect(
+        (await repository.getHomeSummary(date)).monthlyExpense.amount,
+        8000,
+      );
+      expect(alerts.thresholds, isEmpty);
+      expect(await historyThresholds(), isEmpty);
+    });
+  }
+
+  test(
+    'past budget edit and restore skip alerts and preserve history',
+    () async {
+      await repository.addTransaction(draft(8000, date: past));
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: past);
+      expect(alerts.thresholds, isEmpty);
+      expect(await historyThresholds(), isEmpty);
+      alertNow = past;
+      final id = await repository.addTransaction(draft(2000, date: past));
+      expect(alerts.thresholds, [100]);
+      alertNow = month;
+      await repository.softDeleteTransaction(id);
+      expect(await historyThresholds(), [50, 80, 100]);
+      await repository.restoreTransaction(id);
+      await repository.setBudget(categoryId: 1, amount: 30000, anchor: past);
+      expect(await historyThresholds(), [50, 80, 100]);
+      expect(alerts.thresholds, [100]);
+    },
+  );
+
+  test('restoring a past expense with no history stays silent', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: past);
+    final id = await repository.addTransaction(draft(8000, date: past));
+    await repository.softDeleteTransaction(id);
+    await repository.restoreTransaction(id);
+    expect(alerts.thresholds, isEmpty);
+    expect(await historyThresholds(), isEmpty);
+  });
+
+  test(
+    'undoing a current deletion triggers the highest threshold again',
+    () async {
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+      final id = await repository.addTransaction(draft(8000));
+      await repository.softDeleteTransaction(id);
+      expect(await historyThresholds(), isEmpty);
+      await repository.restoreTransaction(id);
+      expect(alerts.thresholds, [80, 80]);
+      expect(await historyThresholds(), [50, 80]);
+    },
+  );
+
+  test(
+    'moving in and out evaluates only the current side of an edit',
+    () async {
+      for (final date in [past, month]) {
+        await repository.setBudget(categoryId: 1, amount: 10000, anchor: date);
+      }
+      final id = await repository.addTransaction(draft(8000, date: past));
+      await repository.updateTransaction(id, draft(8000));
+      expect(alerts.thresholds, [80]);
+      expect(await historyThresholds(), [50, 80]);
+      await repository.updateTransaction(id, draft(8000, date: past));
+      expect(await historyThresholds(), isEmpty);
+      expect(alerts.thresholds, [80]);
+    },
+  );
 
   test('a jump to 100 notifies only 100 and marks every threshold', () async {
     await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
@@ -432,6 +602,8 @@ void main() {
       );
       final csv = await backup.createCsvExport();
       final expectedBytes = await csv.readAsBytes();
+      expect(expectedBytes.take(3), [0xef, 0xbb, 0xbf]);
+      expect(utf8.decode(expectedBytes), startsWith('날짜,구분,금액,카테고리,결제수단,메모\n'));
       final zip = await backup.createCsvZipExport();
       final archive = ZipDecoder().decodeBytes(
         await zip.readAsBytes(),
@@ -611,6 +783,63 @@ void main() {
     },
   );
 
+  test('hiding a budgeted category preserves home and report totals', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+    await repository.setBudget(categoryId: 2, amount: 5000, anchor: month);
+    await repository.addTransaction(draft(2500, category: 2));
+
+    Future<(int, int, int, int)> totals() async {
+      final home = await repository.getHomeSummary(month);
+      final report = await repository.getReport(month);
+      final budget = home.budgetUsages.fold<int>(
+        0,
+        (sum, usage) => sum + usage.budgetAmount.amount,
+      );
+      final spent = home.monthlyExpense.amount;
+      expect(report.totalExpense, spent);
+      return (budget, spent, budget - spent, report.remainingBudget);
+    }
+
+    final before = await totals();
+    expect(before, (15000, 2500, 12500, 12500));
+    await repository.setCategoryActive(2, false);
+    expect(await totals(), before);
+    final hidden = (await repository.getHomeSummary(
+      month,
+    )).budgetUsages.singleWhere((usage) => usage.categoryId == 2);
+    expect(hidden.isHidden, isTrue);
+    expect(hidden.spentAmount.amount, 2500);
+    await repository.setCategoryActive(2, true);
+    expect(await totals(), before);
+    expect(
+      (await repository.getHomeSummary(
+        month,
+      )).budgetUsages.any((u) => u.isHidden),
+      isFalse,
+    );
+  });
+
+  test(
+    'hidden categories retain past budgets and skip empty periods',
+    () async {
+      await repository.setBudget(categoryId: 2, amount: 5000, anchor: past);
+      await repository.setBudget(categoryId: 2, amount: 0, anchor: month);
+      await repository.setCategoryActive(2, false);
+      final report = await repository.getReport(past);
+      expect(report.remainingBudget, 5000);
+      expect(
+        report.budgetUsages.singleWhere((u) => u.categoryId == 2).isHidden,
+        isTrue,
+      );
+      Future<bool> listed() async => (await repository.getHomeSummary(
+        month,
+      )).budgetUsages.any((u) => u.categoryId == 2);
+      expect(await listed(), isFalse);
+      await repository.setCategoryActive(2, true);
+      expect(await listed(), isTrue);
+    },
+  );
+
   test(
     'remaining budget agrees with home when a spent category is hidden',
     () async {
@@ -620,6 +849,13 @@ void main() {
       final home = await repository.getHomeSummary(month);
       final report = await repository.getReport(month);
       expect(home.monthlyExpense.amount, 2500);
+      expect(
+        home.budgetUsages
+            .singleWhere((u) => u.categoryId == 2)
+            .spentAmount
+            .amount,
+        2500,
+      );
       expect(report.totalExpense, home.monthlyExpense.amount);
       expect(report.remainingBudget, 7500);
     },

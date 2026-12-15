@@ -34,11 +34,14 @@ class FinanceRepository {
     required AppDatabase database,
     required SettingsStore settingsStore,
     required NotificationService notificationService,
+    DateTime Function() alertClock = DateTime.now,
   }) : _database = database,
+       _alertClock = alertClock,
        _settingsStore = settingsStore,
        _notificationService = notificationService;
 
   final AppDatabase _database;
+  final DateTime Function() _alertClock;
   final SettingsStore _settingsStore;
   final NotificationService _notificationService;
   final _changes = StreamController<int>.broadcast();
@@ -206,12 +209,43 @@ class FinanceRepository {
   }) =>
       _listTransactions(start: start, endExclusive: endExclusive, query: query);
 
+  // Existing links can outlive the expense in the trash. Only this lookup
+  // includes deleted rows, so they can be identified and unlinked.
+  Future<TransactionRecord?> getRefundSourceExpense(int id) async {
+    final db = await _database.database;
+    final rows = await db.rawQuery(
+      '$_transactionSelect WHERE t.id = ? AND t.type = ?',
+      [id, RecordType.expense.name],
+    );
+    return rows.isEmpty ? null : TransactionRecord.fromMap(rows.single);
+  }
+
+  Future<List<TransactionRecord>> listRefundSourceExpenses({
+    String query = '',
+    DateTime? now,
+  }) {
+    final today = now ?? DateTime.now();
+    final lastDay = DateTime(today.year, today.month - 2, 0);
+    final since = DateTime(
+      lastDay.year,
+      lastDay.month,
+      today.day.clamp(1, lastDay.day),
+    );
+    return _listTransactions(
+      type: RecordType.expense,
+      start: query.trim().isEmpty ? since : null,
+      query: query,
+      searchAmount: true,
+    );
+  }
+
   Future<List<TransactionRecord>> _listTransactions({
     DateTime? start,
     DateTime? endExclusive,
     int? limit,
     RecordType? type,
     String query = '',
+    bool searchAmount = false,
   }) async {
     final db = await _database.database;
     final where = <String>['t.deleted_at IS NULL'];
@@ -235,12 +269,20 @@ class FinanceRepository {
           .replaceAll('%', '!%')
           .replaceAll('_', '!_');
       final pattern = '%$escaped%';
+      final digits = normalizedQuery.replaceAll(',', '');
+      final matchAmount = searchAmount && RegExp(r'^[0-9]+$').hasMatch(digits);
       where.add('''
         (t.memo LIKE ? ESCAPE '!'
           OR c.name LIKE ? ESCAPE '!'
-          OR pm.name LIKE ? ESCAPE '!')
+          OR pm.name LIKE ? ESCAPE '!'
+          ${matchAmount ? 'OR CAST(t.amount AS TEXT) LIKE ?' : ''})
       ''');
-      arguments.addAll([pattern, pattern, pattern]);
+      arguments.addAll([
+        pattern,
+        pattern,
+        pattern,
+        if (matchAmount) '%$digits%',
+      ]);
     }
     final rows = await db.rawQuery('''
       $_transactionSelect
@@ -1001,7 +1043,7 @@ class FinanceRepository {
     final rows = await db.rawQuery(
       '''
       SELECT c.id AS category_id, c.name AS category_name,
-        c.color_hex AS color_hex,
+        c.color_hex AS color_hex, c.is_active,
         COALESCE(mb.amount, 0) AS budget_amount,
         COALESCE(SUM(CASE
           WHEN t.type = 'expense' THEN t.amount
@@ -1015,8 +1057,8 @@ class FinanceRepository {
         AND t.deleted_at IS NULL
         AND t.occurred_at >= ?
         AND t.occurred_at < ?
-      WHERE c.is_active = 1
-      GROUP BY c.id, c.name, c.color_hex, mb.amount
+      GROUP BY c.id, c.name, c.color_hex, c.is_active, mb.amount
+      HAVING c.is_active = 1 OR budget_amount > 0 OR spent_amount != 0
       ORDER BY c.sort_order, c.id
       ''',
       [
@@ -1028,6 +1070,7 @@ class FinanceRepository {
     return rows
         .map(
           (row) => BudgetUsage(
+            isHidden: row['is_active'] == 0,
             categoryId: _asInt(row['category_id']),
             categoryName: row['category_name']! as String,
             spentAmount: Money(_asInt(row['spent_amount'])),
@@ -1042,8 +1085,12 @@ class FinanceRepository {
     required int categoryId,
     required DateTime anchor,
   }) async {
+    final now = _alertClock().toLocal();
+    final local = anchor.toLocal();
+    if (local.year != now.year || local.month != now.month) return;
+
     final db = await _database.database;
-    final period = await ensureBudgetPeriod(anchor);
+    final period = await ensureBudgetPeriod(local);
     final pending = await db.transaction((txn) async {
       final alerts = <(int, String, int)>[];
       final rows = await txn.rawQuery(

@@ -26,6 +26,7 @@ void main() {
     WidgetTester tester, {
     required DateTime month,
     int totalBudget = 400000,
+    bool hideFirst = false,
     int spent = 203200,
     int day = 15,
     ThemeData? theme,
@@ -38,6 +39,7 @@ void main() {
         for (final id in [1, 2])
           BudgetUsage(
             categoryId: id,
+            isHidden: hideFirst && id == 1,
             categoryName: '식비',
             spentAmount: Money.zero,
             budgetAmount: Money(totalBudget ~/ 2),
@@ -69,6 +71,25 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('hidden budget stays in the card count and daily allowance', (
+    tester,
+  ) async {
+    await pumpAllowance(tester, month: currentMonth, hideFirst: true);
+    expect(find.text(allowanceHeadline), findsOneWidget);
+    await tester.drag(
+      find.byType(CustomScrollView).first,
+      const Offset(0, -400),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('숨김'), findsOneWidget);
+    expect(find.text('2개'), findsOneWidget);
+    final details = find.text('내역 보기').first;
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
+    expect(find.text('식비 · 숨김'), findsOneWidget);
+  });
 
   testWidgets('shows the daily amount, calculation and pace for this month', (
     tester,

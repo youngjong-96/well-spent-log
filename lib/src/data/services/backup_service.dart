@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
@@ -33,6 +34,31 @@ class SafetyBackupException implements Exception {
 
   @override
   String toString() => '현재 데이터를 안전하게 저장하지 못해서 복원을 취소했어요. 데이터는 그대로예요.';
+}
+
+final _csvDate = DateFormat('yyyy-MM-dd HH:mm', 'en_US');
+final _formulaPrefix = RegExp(r'^\s*[=+@\t\r-]');
+
+String _csvText(String value) =>
+    _formulaPrefix.hasMatch(value) ? "'$value" : value;
+
+String csvTransactionRow({
+  required String occurredAt,
+  required String label,
+  required int amount,
+  required String category,
+  required String paymentMethod,
+  required String memo,
+}) {
+  final local = DateTime.tryParse(occurredAt)?.toLocal();
+  return [
+    local == null ? occurredAt : _csvDate.format(local),
+    _csvText(label),
+    amount.toString(),
+    _csvText(category),
+    _csvText(paymentMethod),
+    _csvText(memo),
+  ].map((text) => '"${text.replaceAll('"', '""')}"').join(',');
 }
 
 class BackupService {
@@ -172,14 +198,14 @@ class BackupService {
     buffer.writeln('날짜,구분,금액,카테고리,결제수단,메모');
     for (final row in rows) {
       buffer.writeln(
-        [
-          row['occurred_at'],
-          _typeLabel(row['type'] as String),
-          row['amount'],
-          row['category'] ?? '',
-          row['payment_method'] ?? '',
-          row['memo'] ?? '',
-        ].map(_csvCell).join(','),
+        csvTransactionRow(
+          occurredAt: row['occurred_at'] as String,
+          label: _typeLabel(row['type'] as String),
+          amount: row['amount'] as int,
+          category: row['category'] as String? ?? '',
+          paymentMethod: row['payment_method'] as String? ?? '',
+          memo: row['memo'] as String? ?? '',
+        ),
       );
     }
     final directory = await _tempDirectory;
@@ -390,11 +416,6 @@ class BackupService {
     String two(int value) => value.toString().padLeft(2, '0');
     return '${now.year}${two(now.month)}${two(now.day)}_'
         '${two(now.hour)}${two(now.minute)}${two(now.second)}';
-  }
-
-  String _csvCell(Object? value) {
-    final text = value?.toString() ?? '';
-    return '"${text.replaceAll('"', '""')}"';
   }
 
   String _typeLabel(String type) => switch (type) {
