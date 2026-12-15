@@ -84,7 +84,9 @@ void main() {
   late FinanceRepository repository;
   late _Alerts alerts;
   final month = DateTime(2026, 11);
+  late DateTime alertNow;
   setUp(() async {
+    alertNow = month;
     SharedPreferences.setMockInitialValues({});
     database = AppDatabase(
       factory: databaseFactoryFfi,
@@ -95,6 +97,7 @@ void main() {
       database: database,
       settingsStore: SettingsStore(),
       notificationService: alerts,
+      alertClock: () => alertNow,
     );
     await repository.initialize();
   });
@@ -109,9 +112,10 @@ void main() {
     int? source,
     int method = 1,
     int category = 1,
+    DateTime? date,
   }) => TransactionDraft(
     type: type,
-    occurredAt: month,
+    occurredAt: date ?? month,
     amount: amount,
     categoryId: category,
     paymentMethodId: method,
@@ -275,6 +279,78 @@ void main() {
     final rows = await db.query('alert_history', orderBy: 'threshold');
     return rows.map((row) => row['threshold']).toList();
   }
+
+  final past = DateTime(2026, 10, 31);
+  for (final date in [past, DateTime(2026, 12), DateTime(2025, 11)]) {
+    test('adding outside the current month skips alerts for $date', () async {
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: date);
+      await repository.addTransaction(draft(8000, date: date));
+      expect(
+        (await repository.getHomeSummary(date)).monthlyExpense.amount,
+        8000,
+      );
+      expect(alerts.thresholds, isEmpty);
+      expect(await historyThresholds(), isEmpty);
+    });
+  }
+
+  test(
+    'past budget edit and restore skip alerts and preserve history',
+    () async {
+      await repository.addTransaction(draft(8000, date: past));
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: past);
+      expect(alerts.thresholds, isEmpty);
+      expect(await historyThresholds(), isEmpty);
+      alertNow = past;
+      final id = await repository.addTransaction(draft(2000, date: past));
+      expect(alerts.thresholds, [100]);
+      alertNow = month;
+      await repository.softDeleteTransaction(id);
+      expect(await historyThresholds(), [50, 80, 100]);
+      await repository.restoreTransaction(id);
+      await repository.setBudget(categoryId: 1, amount: 30000, anchor: past);
+      expect(await historyThresholds(), [50, 80, 100]);
+      expect(alerts.thresholds, [100]);
+    },
+  );
+
+  test('restoring a past expense with no history stays silent', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: past);
+    final id = await repository.addTransaction(draft(8000, date: past));
+    await repository.softDeleteTransaction(id);
+    await repository.restoreTransaction(id);
+    expect(alerts.thresholds, isEmpty);
+    expect(await historyThresholds(), isEmpty);
+  });
+
+  test(
+    'undoing a current deletion triggers the highest threshold again',
+    () async {
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+      final id = await repository.addTransaction(draft(8000));
+      await repository.softDeleteTransaction(id);
+      expect(await historyThresholds(), isEmpty);
+      await repository.restoreTransaction(id);
+      expect(alerts.thresholds, [80, 80]);
+      expect(await historyThresholds(), [50, 80]);
+    },
+  );
+
+  test(
+    'moving in and out evaluates only the current side of an edit',
+    () async {
+      for (final date in [past, month]) {
+        await repository.setBudget(categoryId: 1, amount: 10000, anchor: date);
+      }
+      final id = await repository.addTransaction(draft(8000, date: past));
+      await repository.updateTransaction(id, draft(8000));
+      expect(alerts.thresholds, [80]);
+      expect(await historyThresholds(), [50, 80]);
+      await repository.updateTransaction(id, draft(8000, date: past));
+      expect(await historyThresholds(), isEmpty);
+      expect(alerts.thresholds, [80]);
+    },
+  );
 
   test('a jump to 100 notifies only 100 and marks every threshold', () async {
     await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);

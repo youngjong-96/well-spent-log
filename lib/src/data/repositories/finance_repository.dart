@@ -34,11 +34,14 @@ class FinanceRepository {
     required AppDatabase database,
     required SettingsStore settingsStore,
     required NotificationService notificationService,
+    DateTime Function() alertClock = DateTime.now,
   }) : _database = database,
+       _alertClock = alertClock,
        _settingsStore = settingsStore,
        _notificationService = notificationService;
 
   final AppDatabase _database;
+  final DateTime Function() _alertClock;
   final SettingsStore _settingsStore;
   final NotificationService _notificationService;
   final _changes = StreamController<int>.broadcast();
@@ -1081,8 +1084,12 @@ class FinanceRepository {
     required int categoryId,
     required DateTime anchor,
   }) async {
+    final now = _alertClock().toLocal();
+    final local = anchor.toLocal();
+    if (local.year != now.year || local.month != now.month) return;
+
     final db = await _database.database;
-    final period = await ensureBudgetPeriod(anchor);
+    final period = await ensureBudgetPeriod(local);
     final pending = await db.transaction((txn) async {
       final alerts = <(int, String, int)>[];
       final rows = await txn.rawQuery(
