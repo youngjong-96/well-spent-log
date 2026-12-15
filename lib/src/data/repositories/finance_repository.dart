@@ -1043,7 +1043,7 @@ class FinanceRepository {
     final rows = await db.rawQuery(
       '''
       SELECT c.id AS category_id, c.name AS category_name,
-        c.color_hex AS color_hex,
+        c.color_hex AS color_hex, c.is_active,
         COALESCE(mb.amount, 0) AS budget_amount,
         COALESCE(SUM(CASE
           WHEN t.type = 'expense' THEN t.amount
@@ -1057,8 +1057,8 @@ class FinanceRepository {
         AND t.deleted_at IS NULL
         AND t.occurred_at >= ?
         AND t.occurred_at < ?
-      WHERE c.is_active = 1
-      GROUP BY c.id, c.name, c.color_hex, mb.amount
+      GROUP BY c.id, c.name, c.color_hex, c.is_active, mb.amount
+      HAVING c.is_active = 1 OR budget_amount > 0 OR spent_amount != 0
       ORDER BY c.sort_order, c.id
       ''',
       [
@@ -1070,6 +1070,7 @@ class FinanceRepository {
     return rows
         .map(
           (row) => BudgetUsage(
+            isHidden: row['is_active'] == 0,
             categoryId: _asInt(row['category_id']),
             categoryName: row['category_name']! as String,
             spentAmount: Money(_asInt(row['spent_amount'])),

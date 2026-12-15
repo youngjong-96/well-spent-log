@@ -783,6 +783,63 @@ void main() {
     },
   );
 
+  test('hiding a budgeted category preserves home and report totals', () async {
+    await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
+    await repository.setBudget(categoryId: 2, amount: 5000, anchor: month);
+    await repository.addTransaction(draft(2500, category: 2));
+
+    Future<(int, int, int, int)> totals() async {
+      final home = await repository.getHomeSummary(month);
+      final report = await repository.getReport(month);
+      final budget = home.budgetUsages.fold<int>(
+        0,
+        (sum, usage) => sum + usage.budgetAmount.amount,
+      );
+      final spent = home.monthlyExpense.amount;
+      expect(report.totalExpense, spent);
+      return (budget, spent, budget - spent, report.remainingBudget);
+    }
+
+    final before = await totals();
+    expect(before, (15000, 2500, 12500, 12500));
+    await repository.setCategoryActive(2, false);
+    expect(await totals(), before);
+    final hidden = (await repository.getHomeSummary(
+      month,
+    )).budgetUsages.singleWhere((usage) => usage.categoryId == 2);
+    expect(hidden.isHidden, isTrue);
+    expect(hidden.spentAmount.amount, 2500);
+    await repository.setCategoryActive(2, true);
+    expect(await totals(), before);
+    expect(
+      (await repository.getHomeSummary(
+        month,
+      )).budgetUsages.any((u) => u.isHidden),
+      isFalse,
+    );
+  });
+
+  test(
+    'hidden categories retain past budgets and skip empty periods',
+    () async {
+      await repository.setBudget(categoryId: 2, amount: 5000, anchor: past);
+      await repository.setBudget(categoryId: 2, amount: 0, anchor: month);
+      await repository.setCategoryActive(2, false);
+      final report = await repository.getReport(past);
+      expect(report.remainingBudget, 5000);
+      expect(
+        report.budgetUsages.singleWhere((u) => u.categoryId == 2).isHidden,
+        isTrue,
+      );
+      Future<bool> listed() async => (await repository.getHomeSummary(
+        month,
+      )).budgetUsages.any((u) => u.categoryId == 2);
+      expect(await listed(), isFalse);
+      await repository.setCategoryActive(2, true);
+      expect(await listed(), isTrue);
+    },
+  );
+
   test(
     'remaining budget agrees with home when a spent category is hidden',
     () async {
@@ -792,6 +849,13 @@ void main() {
       final home = await repository.getHomeSummary(month);
       final report = await repository.getReport(month);
       expect(home.monthlyExpense.amount, 2500);
+      expect(
+        home.budgetUsages
+            .singleWhere((u) => u.categoryId == 2)
+            .spentAmount
+            .amount,
+        2500,
+      );
       expect(report.totalExpense, home.monthlyExpense.amount);
       expect(report.remainingBudget, 7500);
     },

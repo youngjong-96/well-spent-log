@@ -7,6 +7,7 @@ class BudgetUsage {
     required this.spentAmount,
     required this.budgetAmount,
     required this.colorHex,
+    this.isHidden = false,
   });
 
   final int categoryId;
@@ -14,6 +15,7 @@ class BudgetUsage {
   final Money spentAmount;
   final Money budgetAmount;
   final String colorHex;
+  final bool isHidden;
 
   double get usedRatio {
     if (budgetAmount.amount == 0) {

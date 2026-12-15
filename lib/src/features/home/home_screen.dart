@@ -248,7 +248,9 @@ class _CategoryDetailsSheet extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      usage.categoryName,
+                      usage.isHidden
+                          ? '${usage.categoryName} · 숨김'
+                          : usage.categoryName,
                       style: Theme.of(context).textTheme.headlineSmall,
                     ),
                     const SizedBox(height: 4),
@@ -753,6 +755,8 @@ class _BudgetCategoryCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (usage.isHidden)
+                    Text('숨김', style: Theme.of(context).textTheme.labelSmall),
                 ],
               ),
               const SizedBox(height: 14),
