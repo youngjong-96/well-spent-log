@@ -909,7 +909,7 @@ class FinanceRepository {
     );
     final paymentRows = await db.rawQuery(
       '''
-      SELECT COALESCE(pm.name, '기타') AS name,
+      SELECT pm.name AS name,
         COALESCE(SUM(CASE
           WHEN t.type = 'expense' THEN t.amount
           WHEN t.type = 'refund' THEN -t.amount
@@ -951,7 +951,8 @@ class FinanceRepository {
       paymentMethodAmounts: paymentRows
           .map(
             (row) => NamedAmount(
-              name: row['name']! as String,
+              name: row['name'] as String? ?? '기타',
+              isUnassigned: row['name'] == null,
               amount: _asInt(row['amount']),
             ),
           )

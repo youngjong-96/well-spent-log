@@ -57,12 +57,26 @@ enum _TransactionSort {
 }
 
 class TransactionsScreenController extends ChangeNotifier {
+  DateTime? _month;
+  String? _categoryName;
+  String? _paymentMethod;
   int? _categoryId;
 
   int? get categoryId => _categoryId;
 
-  void openCategory(int categoryId) {
+  void openCategory(int categoryId, {DateTime? month, String? categoryName}) {
+    _month = month;
     _categoryId = categoryId;
+    _categoryName = categoryName;
+    _paymentMethod = null;
+    notifyListeners();
+  }
+
+  void openPaymentMethod(DateTime month, String name) {
+    _month = month;
+    _categoryId = null;
+    _categoryName = null;
+    _paymentMethod = name;
     notifyListeners();
   }
 }
@@ -104,15 +118,15 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     super.initState();
     final now = widget.now();
     _month = DateTime(now.year, now.month);
-    widget.controller.addListener(_handleOpenCategory);
+    widget.controller.addListener(_handleOpenTransactions);
   }
 
   @override
   void didUpdateWidget(covariant TransactionsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
-      oldWidget.controller.removeListener(_handleOpenCategory);
-      widget.controller.addListener(_handleOpenCategory);
+      oldWidget.controller.removeListener(_handleOpenTransactions);
+      widget.controller.addListener(_handleOpenTransactions);
     }
   }
 
@@ -121,21 +135,21 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     _searchDebounce?.cancel();
     _scrollController.dispose();
     _searchController.dispose();
-    widget.controller.removeListener(_handleOpenCategory);
+    widget.controller.removeListener(_handleOpenTransactions);
     super.dispose();
   }
 
-  void _handleOpenCategory() {
-    final now = widget.now();
-    setState(() {
-      _month = DateTime(now.year, now.month);
+  void _handleOpenTransactions() {
+    final request = widget.controller;
+    final month = request._month ?? widget.now();
+    _updateFilters(() {
+      _month = DateTime(month.year, month.month);
       _view = _TransactionsView.list;
       _resetSearch();
-      _categoryFilterId = widget.controller.categoryId;
-      _categoryFilterName = null;
+      _categoryFilterId = request.categoryId;
+      _categoryFilterName = request._categoryName;
       _categoryHex = null;
-      _paymentFilter = null;
-      _page = 0;
+      _paymentFilter = request._paymentMethod;
     });
   }
 

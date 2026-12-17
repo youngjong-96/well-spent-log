@@ -13,7 +13,16 @@ import '../../shared/widgets/month_picker_sheet.dart';
 enum _ReportMode { month, year }
 
 class ReportScreen extends ConsumerStatefulWidget {
-  const ReportScreen({super.key});
+  const ReportScreen({
+    super.key,
+    this.onOpenCategoryTransactions,
+    this.onOpenPaymentMethodTransactions,
+  });
+
+  final void Function(DateTime month, int id, String name)?
+  onOpenCategoryTransactions;
+  final void Function(DateTime month, String name)?
+  onOpenPaymentMethodTransactions;
 
   @override
   ConsumerState<ReportScreen> createState() => _ReportScreenState();
@@ -73,7 +82,12 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
           ),
         ),
         if (_mode == _ReportMode.month)
-          _MonthlyReport(month: _month)
+          _MonthlyReport(
+            month: _month,
+            onOpenCategoryTransactions: widget.onOpenCategoryTransactions,
+            onOpenPaymentMethodTransactions:
+                widget.onOpenPaymentMethodTransactions,
+          )
         else
           _AnnualReport(year: _month.year),
       ],
@@ -132,7 +146,16 @@ class _PeriodNavigator extends StatelessWidget {
 }
 
 class _MonthlyReport extends ConsumerWidget {
-  const _MonthlyReport({required this.month});
+  const _MonthlyReport({
+    required this.month,
+    this.onOpenCategoryTransactions,
+    this.onOpenPaymentMethodTransactions,
+  });
+
+  final void Function(DateTime month, int id, String name)?
+  onOpenCategoryTransactions;
+  final void Function(DateTime month, String name)?
+  onOpenPaymentMethodTransactions;
 
   final DateTime month;
 
@@ -235,6 +258,12 @@ class _MonthlyReport extends ConsumerWidget {
                 labels: categoryLabels,
                 color: Theme.of(context).colorScheme.secondary,
                 semanticsLabel: '카테고리별 지출',
+                rowAction: (index) {
+                  final id = categoryEntries[index].key;
+                  final open = onOpenCategoryTransactions;
+                  if (id == null || open == null) return null;
+                  return () => open(month, id, categoryLabels[index]);
+                },
               ),
             ),
             const _ReportSectionTitle(title: '결제수단별 지출'),
@@ -245,6 +274,12 @@ class _MonthlyReport extends ConsumerWidget {
                 labels: paymentLabels,
                 color: Theme.of(context).colorScheme.primary,
                 semanticsLabel: '결제수단별 지출',
+                rowAction: (index) {
+                  final item = data.paymentMethodAmounts[index];
+                  final open = onOpenPaymentMethodTransactions;
+                  if (item.isUnassigned || open == null) return null;
+                  return () => open(month, item.name);
+                },
               ),
             ),
           ],
@@ -568,6 +603,7 @@ class _TableChartView extends StatefulWidget {
     required this.color,
     required this.semanticsLabel,
     this.dateAxis = false,
+    this.rowAction,
   });
 
   final List<int> values;
@@ -575,6 +611,7 @@ class _TableChartView extends StatefulWidget {
   final Color color;
   final String semanticsLabel;
   final bool dateAxis;
+  final VoidCallback? Function(int index)? rowAction;
 
   @override
   State<_TableChartView> createState() => _TableChartViewState();
@@ -624,7 +661,11 @@ class _TableChartViewState extends State<_TableChartView> {
             dateAxis: widget.dateAxis,
           )
         else
-          _ChartDataTable(values: widget.values, labels: widget.labels),
+          _ChartDataTable(
+            values: widget.values,
+            labels: widget.labels,
+            rowAction: widget.rowAction,
+          ),
       ],
     );
   }
@@ -844,7 +885,12 @@ class _DateAxis extends StatelessWidget {
 }
 
 class _ChartDataTable extends StatelessWidget {
-  const _ChartDataTable({required this.values, required this.labels});
+  const _ChartDataTable({
+    required this.values,
+    required this.labels,
+    this.rowAction,
+  });
+  final VoidCallback? Function(int index)? rowAction;
 
   final List<int> values;
   final List<String> labels;
@@ -854,29 +900,39 @@ class _ChartDataTable extends StatelessWidget {
     return Column(
       children: [
         for (var index = 0; index < values.length; index++)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(child: Text(labels[index])),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      formatWon(values[index]),
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
+          _buildRow(context, index),
+      ],
+    );
+  }
+
+  Widget _buildRow(BuildContext context, int index) {
+    final onTap = rowAction?.call(index);
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Expanded(child: Text(labels[index])),
+          const SizedBox(width: 8),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                formatWon(values[index]),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
             ),
           ),
-      ],
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return Semantics(
+      button: true,
+      child: InkWell(onTap: onTap, child: row),
     );
   }
 }
