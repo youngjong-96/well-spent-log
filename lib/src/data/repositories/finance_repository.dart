@@ -67,7 +67,12 @@ class FinanceRepository {
     final anchor = anchorDate ?? DateTime.now();
     final db = await _database.database;
     final period = await ensureBudgetPeriod(anchor);
-    final usages = await _getBudgetUsages(db, period);
+    final usages = await _getBudgetUsages(
+      db,
+      budgetPeriodId: period.id,
+      start: period.startDate,
+      endExclusive: period.endExclusive,
+    );
     final month = DateTime(anchor.year, anchor.month);
     final monthly =
         (await listTransactions(
@@ -838,9 +843,22 @@ class FinanceRepository {
     final reportDate = today ?? DateTime.now();
     final comparison = calculateReportComparison(month, today: reportDate);
     final db = await _database.database;
-    final period = await ensureBudgetPeriod(DateTime(month.year, month.month));
+    final period = const CalculateBudgetPeriod()(anchorDate: month);
     final start = period.startDate;
-    final end = period.endExclusive;
+    final end = DateTime(start.year, start.month + 1);
+    // Preview the same carry-forward as ensureBudgetPeriod without saving it.
+    final source = await db.query(
+      'budget_periods',
+      columns: ['id'],
+      where: '(start_date = ? AND end_date = ?) OR start_date < ?',
+      whereArgs: [
+        _dateOnly(start),
+        _dateOnly(period.endDate),
+        _dateOnly(start),
+      ],
+      orderBy: 'start_date DESC',
+      limit: 1,
+    );
     Future<int> netExpense(DateTime from, DateTime until) async {
       final rows = await db.rawQuery(
         '''
@@ -869,7 +887,12 @@ class FinanceRepository {
       final range when range.currentEndExclusive == end => totalExpense,
       final range => await netExpense(start, range.currentEndExclusive),
     };
-    final usages = await _getBudgetUsages(db, period);
+    final usages = await _getBudgetUsages(
+      db,
+      budgetPeriodId: source.isEmpty ? null : _asInt(source.first['id']),
+      start: start,
+      endExclusive: end,
+    );
     final dailyRows = await db.rawQuery(
       '''
       SELECT substr(occurred_at, 1, 10) AS date,
@@ -915,10 +938,7 @@ class FinanceRepository {
       previousMonthExpense: previousMonthExpense,
       previousComparisonEndDay: comparison?.previousComparisonEndDay,
       remainingBudget: totalBudget - totalExpense,
-      period: BudgetPeriodRange(
-        startDate: period.startDate,
-        endDate: period.endDate,
-      ),
+      period: period,
       budgetUsages: usages,
       dailyAmounts: dailyRows
           .map(
@@ -1036,10 +1056,11 @@ class FinanceRepository {
   }
 
   Future<List<BudgetUsage>> _getBudgetUsages(
-    DatabaseExecutor db,
-    BudgetPeriod period,
-  ) async {
-    final endExclusive = period.endExclusive;
+    DatabaseExecutor db, {
+    required int? budgetPeriodId,
+    required DateTime start,
+    required DateTime endExclusive,
+  }) async {
     final rows = await db.rawQuery(
       '''
       SELECT c.id AS category_id, c.name AS category_name,
@@ -1061,11 +1082,7 @@ class FinanceRepository {
       HAVING c.is_active = 1 OR budget_amount > 0 OR spent_amount != 0
       ORDER BY c.sort_order, c.id
       ''',
-      [
-        period.id,
-        period.startDate.toIso8601String(),
-        endExclusive.toIso8601String(),
-      ],
+      [budgetPeriodId, start.toIso8601String(), endExclusive.toIso8601String()],
     );
     return rows
         .map(

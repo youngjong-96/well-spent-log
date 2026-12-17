@@ -783,6 +783,76 @@ void main() {
     },
   );
 
+  test(
+    'reports for missing months leave both budget tables unchanged',
+    () async {
+      final now = DateTime.now();
+      alertNow = now;
+      final next = DateTime(now.year, now.month + 1);
+      final previous = DateTime(now.year, now.month - 1);
+      await repository.setBudget(categoryId: 1, amount: 100000, anchor: now);
+      final db = await database.database;
+      Future<List<int>> counts() async => [
+        for (final table in ['budget_periods', 'monthly_budgets'])
+          (await db.rawQuery('SELECT COUNT(*) AS n FROM $table')).single['n']
+              as int,
+      ];
+
+      final before = await counts();
+      expect((await repository.getReport(next)).remainingBudget, 100000);
+      expect(await counts(), before);
+      expect((await repository.getReport(previous)).remainingBudget, 0);
+      expect(await counts(), before);
+    },
+  );
+
+  test('next month follows budget edits until its period is created', () async {
+    final now = DateTime.now();
+    alertNow = now;
+    final next = DateTime(now.year, now.month + 1);
+    Future<int> nextBudget() async => (await repository.getReport(next))
+        .budgetUsages
+        .singleWhere((usage) => usage.categoryId == 1)
+        .budgetAmount
+        .amount;
+
+    await repository.setBudget(categoryId: 1, amount: 100000, anchor: now);
+    expect(await nextBudget(), 100000);
+    await repository.setBudget(categoryId: 1, amount: 200000, anchor: now);
+    expect(await nextBudget(), 200000);
+    await repository.ensureBudgetPeriod(next);
+    await repository.setBudget(categoryId: 1, amount: 300000, anchor: now);
+    expect(await nextBudget(), 200000);
+  });
+
+  test(
+    'preview includes hidden budgets and only requested month spending',
+    () async {
+      final now = DateTime.now();
+      alertNow = now;
+      final next = DateTime(now.year, now.month + 1);
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: now);
+      await repository.addTransaction(draft(500, date: now));
+      await repository.addTransaction(draft(2500, date: next, category: 2));
+      await repository.setCategoryActive(1, false);
+      await repository.setCategoryActive(2, false);
+
+      final report = await repository.getReport(next);
+      expect(report.period.startDate, next);
+      expect(report.period.endDate, DateTime(now.year, now.month + 2, 0));
+      expect(report.totalExpense, 2500);
+      final hidden = report.budgetUsages.where((usage) => usage.isHidden);
+      expect(
+        hidden.singleWhere((u) => u.categoryId == 1).budgetAmount.amount,
+        10000,
+      );
+      expect(
+        hidden.singleWhere((u) => u.categoryId == 2).spentAmount.amount,
+        2500,
+      );
+    },
+  );
+
   test('hiding a budgeted category preserves home and report totals', () async {
     await repository.setBudget(categoryId: 1, amount: 10000, anchor: month);
     await repository.setBudget(categoryId: 2, amount: 5000, anchor: month);
