@@ -106,6 +106,132 @@ void main() {
     await database.close();
   });
 
+  Future<List<int>> categoryIds() async => [
+    for (final item in await repository.listCategories()) item.id,
+  ];
+
+  test(
+    'category order persists across budget views and backup restore',
+    () async {
+      final original = await categoryIds();
+      final ids = original.reversed.toList();
+      await repository.reorderCategories(ids);
+      expect(await categoryIds(), ids);
+      final home = await repository.getHomeSummary(month);
+      final report = await repository.getReport(month);
+      expect(home.budgetUsages.map((usage) => usage.categoryId), ids);
+      expect(report.budgetUsages.map((usage) => usage.categoryId), ids);
+
+      final dir = await Directory.systemTemp.createTemp('category_backup_');
+      addTearDown(() => dir.delete(recursive: true));
+      final service = BackupService(
+        database,
+        exportDirectory: dir,
+        fileStore: FakeBackupFileStore(),
+      );
+      final bytes = await (await service.createJsonBackup()).readAsBytes();
+      await repository.reorderCategories(original);
+      expect(await categoryIds(), original);
+      await service.restoreJson(bytes);
+      expect(await categoryIds(), ids);
+    },
+  );
+
+  test(
+    'hidden categories retain their slots and stale orders are ignored',
+    () async {
+      final original = await categoryIds();
+      final hidden = (await repository.listCategories())[1];
+      await repository.setCategoryActive(hidden.id, false);
+      final ids = (await categoryIds()).reversed.toList();
+      await repository.reorderCategories(ids);
+      await repository.reorderCategories(original);
+      await repository.reorderCategories([...ids.skip(1), ids.last]);
+      await repository.reorderCategories([...ids.skip(1), -1]);
+      expect(await categoryIds(), ids);
+      final all = await repository.listCategories(includeInactive: true);
+      expect(all.map((item) => item.sortOrder).toSet(), hasLength(all.length));
+      expect(all[1].id, hidden.id);
+      expect(all[1].sortOrder, hidden.sortOrder);
+      await repository.setCategoryActive(hidden.id, true);
+      expect(await categoryIds(), [ids.first, hidden.id, ...ids.skip(1)]);
+    },
+  );
+
+  Future<void> addTemplate(String name) => repository.addTemplate(
+    name: name,
+    amount: 1000,
+    categoryId: 1,
+    paymentMethodId: 1,
+  );
+
+  Future<List<String>> templateNames() async => [
+    for (final item in await repository.listTemplates()) item.name,
+  ];
+
+  test(
+    'templates keep custom order through edits and prepend new entries',
+    () async {
+      await addTemplate('A');
+      await addTemplate('B');
+      final items = await repository.listTemplates();
+      expect(items.map((t) => t.name), ['B', 'A']);
+      await repository.reorderTemplates([items.last.id, items.first.id]);
+      expect(await templateNames(), ['A', 'B']);
+      await repository.savePaymentMethod(name: 'Card');
+      final method = (await repository.listPaymentMethods()).last;
+      await repository.updateTemplate(
+        id: items.first.id,
+        name: ' Edited ',
+        amount: 2500,
+        categoryId: 2,
+        paymentMethodId: method.id,
+      );
+      final edited = (await repository.listTemplates()).last;
+      expect(edited.id, items.first.id);
+      expect(edited.name, 'Edited');
+      expect(edited.amount, 2500);
+      expect(edited.categoryId, 2);
+      expect(edited.paymentMethodId, method.id);
+      await addTemplate('C');
+      expect(await templateNames(), ['C', 'A', 'Edited']);
+    },
+  );
+
+  test(
+    'backup restores custom order and older formats recover update order',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('template_backup_');
+      addTearDown(() => dir.delete(recursive: true));
+      final service = BackupService(
+        database,
+        exportDirectory: dir,
+        fileStore: FakeBackupFileStore(),
+      );
+      for (final name in ['A', 'B', 'C']) {
+        await addTemplate(name);
+      }
+      await repository.reorderTemplates([2, 3, 1]);
+      final bytes = await (await service.createJsonBackup()).readAsBytes();
+      await repository.reorderTemplates([1, 2, 3]);
+      expect(await templateNames(), ['A', 'B', 'C']);
+      await service.restoreJson(bytes);
+      expect(await templateNames(), ['B', 'C', 'A']);
+      final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      expect(data['schemaVersion'], 2);
+      const days = {'A': '03', 'B': '01', 'C': '02'};
+      for (final row in data['expense_templates'] as List) {
+        row.remove('sort_order');
+        row['updated_at'] = '2026-01-${days[row['name']]}';
+      }
+      for (final version in [2, 1]) {
+        data['schemaVersion'] = version;
+        await service.restoreJson(utf8.encode(jsonEncode(data)));
+        expect(await templateNames(), ['A', 'C', 'B']);
+      }
+    },
+  );
+
   TransactionDraft draft(
     int amount, {
     RecordType type = RecordType.expense,
@@ -121,6 +247,53 @@ void main() {
     paymentMethodId: method,
     refundedExpenseId: source,
   );
+
+  for (final deleted in [false, true]) {
+    test(
+      'linked refund blocks expense conversion (deleted: $deleted)',
+      () async {
+        final id = await repository.addTransaction(draft(3000));
+        TransactionDraft refund(int amount) =>
+            draft(amount, type: RecordType.refund, source: id);
+        final linked = await repository.addTransaction(refund(500));
+        if (deleted) await repository.softDeleteTransaction(linked);
+        expect(await repository.hasLinkedRefunds(id), isTrue);
+        await expectLater(
+          repository.updateTransaction(id, draft(900, type: RecordType.refund)),
+          throwsA(isA<LinkedRefundsException>()),
+        );
+        final source = (await repository.getRefundSourceExpense(id))!;
+        expect(source.type, RecordType.expense);
+        expect(source.amount, 3000);
+        if (deleted) await repository.restoreTransaction(linked);
+        Future<TransactionRecord> readRefund() async =>
+            (await repository.listTransactions()).singleWhere(
+              (r) => r.id == linked,
+            );
+        expect((await readRefund()).refundedExpenseId, id);
+        await repository.updateTransaction(linked, refund(600));
+        expect((await readRefund()).amount, 600);
+      },
+    );
+  }
+
+  test('unlinked expense can become a refund and back', () async {
+    final id = await repository.addTransaction(draft(3000));
+    expect(await repository.hasLinkedRefunds(id), isFalse);
+    await repository.updateTransaction(
+      id,
+      draft(3000, type: RecordType.refund),
+    );
+    expect(
+      (await repository.listTransactions()).single.type,
+      RecordType.refund,
+    );
+    await repository.updateTransaction(id, draft(3000));
+    expect(
+      (await repository.listTransactions()).single.type,
+      RecordType.expense,
+    );
+  });
 
   test(
     'refund sources clamp month ends and search all active expenses',
@@ -780,6 +953,76 @@ void main() {
       expect(periods.map((period) => period.id).toSet(), hasLength(1));
       final report = await repository.getReport(nextMonth);
       expect(report.remainingBudget, 100);
+    },
+  );
+
+  test(
+    'reports for missing months leave both budget tables unchanged',
+    () async {
+      final now = DateTime.now();
+      alertNow = now;
+      final next = DateTime(now.year, now.month + 1);
+      final previous = DateTime(now.year, now.month - 1);
+      await repository.setBudget(categoryId: 1, amount: 100000, anchor: now);
+      final db = await database.database;
+      Future<List<int>> counts() async => [
+        for (final table in ['budget_periods', 'monthly_budgets'])
+          (await db.rawQuery('SELECT COUNT(*) AS n FROM $table')).single['n']
+              as int,
+      ];
+
+      final before = await counts();
+      expect((await repository.getReport(next)).remainingBudget, 100000);
+      expect(await counts(), before);
+      expect((await repository.getReport(previous)).remainingBudget, 0);
+      expect(await counts(), before);
+    },
+  );
+
+  test('next month follows budget edits until its period is created', () async {
+    final now = DateTime.now();
+    alertNow = now;
+    final next = DateTime(now.year, now.month + 1);
+    Future<int> nextBudget() async => (await repository.getReport(next))
+        .budgetUsages
+        .singleWhere((usage) => usage.categoryId == 1)
+        .budgetAmount
+        .amount;
+
+    await repository.setBudget(categoryId: 1, amount: 100000, anchor: now);
+    expect(await nextBudget(), 100000);
+    await repository.setBudget(categoryId: 1, amount: 200000, anchor: now);
+    expect(await nextBudget(), 200000);
+    await repository.ensureBudgetPeriod(next);
+    await repository.setBudget(categoryId: 1, amount: 300000, anchor: now);
+    expect(await nextBudget(), 200000);
+  });
+
+  test(
+    'preview includes hidden budgets and only requested month spending',
+    () async {
+      final now = DateTime.now();
+      alertNow = now;
+      final next = DateTime(now.year, now.month + 1);
+      await repository.setBudget(categoryId: 1, amount: 10000, anchor: now);
+      await repository.addTransaction(draft(500, date: now));
+      await repository.addTransaction(draft(2500, date: next, category: 2));
+      await repository.setCategoryActive(1, false);
+      await repository.setCategoryActive(2, false);
+
+      final report = await repository.getReport(next);
+      expect(report.period.startDate, next);
+      expect(report.period.endDate, DateTime(now.year, now.month + 2, 0));
+      expect(report.totalExpense, 2500);
+      final hidden = report.budgetUsages.where((usage) => usage.isHidden);
+      expect(
+        hidden.singleWhere((u) => u.categoryId == 1).budgetAmount.amount,
+        10000,
+      );
+      expect(
+        hidden.singleWhere((u) => u.categoryId == 2).spentAmount.amount,
+        2500,
+      );
     },
   );
 

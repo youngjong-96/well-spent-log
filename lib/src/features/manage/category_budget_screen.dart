@@ -34,75 +34,93 @@ class CategoryBudgetScreen extends ConsumerWidget {
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, stackTrace) =>
               _RetryBody(onRetry: () => ref.invalidate(homeSummaryProvider)),
-          data: (home) => ListView(
+          data: (home) => ReorderableListView.builder(
+            buildDefaultDragHandles: false,
+            itemCount: items.length,
+            onReorderItem: (from, to) async {
+              if (from == to) return;
+              final ids = [for (final item in items) item.id];
+              ids.insert(to, ids.removeAt(from));
+              await ref.read(financeRepositoryProvider).reorderCategories(ids);
+            },
             padding: const EdgeInsets.only(bottom: 32),
-            children: [
-              ListTile(
-                minTileHeight: 64,
-                leading: const Icon(Icons.date_range_outlined),
-                title: const Text('예산기간'),
-                subtitle: const Text('매월 1일부터 말일까지'),
-              ),
-              const Divider(height: 24),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '현재 예산',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => _editCategory(context),
-                      icon: const Icon(Icons.add),
-                      label: const Text('카테고리'),
-                    ),
-                  ],
+            header: Column(
+              children: [
+                ListTile(
+                  minTileHeight: 64,
+                  leading: const Icon(Icons.date_range_outlined),
+                  title: const Text('예산기간'),
+                  subtitle: const Text('매월 1일부터 말일까지'),
                 ),
-              ),
-              if (items.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text('카테고리를 추가해 주세요.'),
-                ),
-              for (final category in items)
-                _CategoryBudgetTile(
-                  category: category,
-                  budgetAmount: _budgetFor(home, category.id),
-                  onBudgetTap: () => _editBudget(
-                    context,
-                    ref,
-                    category,
-                    _budgetFor(home, category.id),
-                  ),
-                  onEdit: () => _editCategory(context, category),
-                  onDelete: () => _deleteCategory(context, ref, category),
-                ),
-              if (hiddenCategories.hasError)
-                _RetryBody(
-                  onRetry: () => ref.invalidate(hiddenCategoriesProvider),
-                ),
-              if (hiddenCategories.value case final hidden?)
-                HiddenItemsSection(
-                  title: '숨긴 카테고리',
-                  items: [
-                    for (final item in hidden)
-                      HiddenItemTile(
-                        leading: CategoryIconBadge(
-                          name: item.category.name,
-                          colorHex: item.category.colorHex,
-                          size: 32,
+                const Divider(height: 24),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '현재 예산',
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                        name: item.category.name,
-                        transactionCount: item.transactionCount,
-                        onRestore: () =>
-                            _restoreCategory(context, ref, item.category.id),
                       ),
-                  ],
+                      TextButton.icon(
+                        onPressed: () => _editCategory(context),
+                        icon: const Icon(Icons.add),
+                        label: const Text('카테고리'),
+                      ),
+                    ],
+                  ),
                 ),
-            ],
+                if (items.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('카테고리를 추가해 주세요.'),
+                  ),
+              ],
+            ),
+            itemBuilder: (context, index) {
+              final category = items[index];
+              return _CategoryBudgetTile(
+                key: ValueKey(category.id),
+                index: index,
+                category: category,
+                budgetAmount: _budgetFor(home, category.id),
+                onBudgetTap: () => _editBudget(
+                  context,
+                  ref,
+                  category,
+                  _budgetFor(home, category.id),
+                ),
+                onEdit: () => _editCategory(context, category),
+                onDelete: () => _deleteCategory(context, ref, category),
+              );
+            },
+            footer: Column(
+              children: [
+                if (hiddenCategories.hasError)
+                  _RetryBody(
+                    onRetry: () => ref.invalidate(hiddenCategoriesProvider),
+                  ),
+                if (hiddenCategories.value case final hidden?)
+                  HiddenItemsSection(
+                    title: '숨긴 카테고리',
+                    items: [
+                      for (final item in hidden)
+                        HiddenItemTile(
+                          leading: CategoryIconBadge(
+                            name: item.category.name,
+                            colorHex: item.category.colorHex,
+                            size: 32,
+                          ),
+                          name: item.category.name,
+                          transactionCount: item.transactionCount,
+                          onRestore: () =>
+                              _restoreCategory(context, ref, item.category.id),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -436,6 +454,8 @@ class _CategoryDialogState extends ConsumerState<_CategoryDialog> {
 
 class _CategoryBudgetTile extends StatelessWidget {
   const _CategoryBudgetTile({
+    super.key,
+    required this.index,
     required this.category,
     required this.budgetAmount,
     required this.onBudgetTap,
@@ -443,6 +463,7 @@ class _CategoryBudgetTile extends StatelessWidget {
     required this.onDelete,
   });
 
+  final int index;
   final SpendingCategory category;
   final int budgetAmount;
   final VoidCallback onBudgetTap;
@@ -453,10 +474,20 @@ class _CategoryBudgetTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListTile(
       minTileHeight: 68,
-      leading: CategoryIconBadge(
-        name: category.name,
-        colorHex: category.colorHex,
-        size: 32,
+      leading: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ReorderableDragStartListener(
+            index: index,
+            child: const Icon(Icons.drag_handle, semanticLabel: '순서 변경'),
+          ),
+          const SizedBox(width: 12),
+          CategoryIconBadge(
+            name: category.name,
+            colorHex: category.colorHex,
+            size: 32,
+          ),
+        ],
       ),
       title: Text(category.name),
       subtitle: Text(budgetAmount == 0 ? '예산 미설정' : formatWon(budgetAmount)),

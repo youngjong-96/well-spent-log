@@ -13,6 +13,43 @@ void main() {
   sqfliteFfiInit();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  test(
+    'version 4 preserves template rows in descending update order',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('template_migration_');
+      addTearDown(() => dir.delete(recursive: true));
+      final database = AppDatabase(
+        factory: databaseFactoryFfi,
+        databasePath: '${dir.path}/spending.db',
+      );
+      addTearDown(database.close);
+      final old = await database.database;
+      await old.execute('ALTER TABLE expense_templates DROP COLUMN sort_order');
+      await old.setVersion(4);
+      for (final (id, day) in [(1, 3), (2, 1), (3, 3)]) {
+        await old.insert('expense_templates', {
+          'id': id,
+          'name': 'item $id',
+          'amount': id * 100,
+          'category_id': 1,
+          'payment_method_id': 1,
+          'created_at': '2026-01-01',
+          'updated_at': '2026-01-0$day',
+        });
+      }
+      final rows = await old.query(
+        'expense_templates',
+        orderBy: 'updated_at DESC, id DESC',
+      );
+      await database.close();
+      final db = await database.database;
+      expect(await db.getVersion(), 5);
+      expect(await db.query('expense_templates', orderBy: 'sort_order'), [
+        for (final (index, row) in rows.indexed) {...row, 'sort_order': index},
+      ]);
+    },
+  );
+
   test('version 3 adds enabled alerts and preserves existing data', () async {
     final temporary = await Directory.systemTemp.createTemp(
       'alerts_migration_',
@@ -26,6 +63,9 @@ void main() {
     addTearDown(original.close);
     final previous = await original.database;
     await previous.execute('ALTER TABLE categories DROP COLUMN alerts_enabled');
+    await previous.execute(
+      'ALTER TABLE expense_templates DROP COLUMN sort_order',
+    );
     await previous.setVersion(3);
     await previous.update('categories', {'is_active': 0}, where: 'id = 2');
     await previous.insert('budget_periods', {
@@ -52,7 +92,7 @@ void main() {
     );
     addTearDown(upgraded.close);
     final db = await upgraded.database;
-    expect(await db.getVersion(), 4);
+    expect(await db.getVersion(), 5);
     expect(await db.query('categories', orderBy: 'id'), [
       for (final category in categories) {...category, 'alerts_enabled': 1},
     ]);
@@ -174,7 +214,7 @@ void main() {
               : ['#84B6E2', '#294761', '#D8E8F5', '#84B6E2'],
         );
         final db = await appDatabase.database;
-        expect(await db.getVersion(), 4);
+        expect(await db.getVersion(), 5);
         expect(rows.map((row) => row['alerts_enabled']), everyElement(1));
         expect((await db.query('transactions')).map((row) => row['id']), [
           1,

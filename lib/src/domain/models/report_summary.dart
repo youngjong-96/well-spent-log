@@ -3,7 +3,14 @@ import 'budget_period_range.dart';
 import 'transaction_record.dart';
 
 class NamedAmount {
-  const NamedAmount({required this.name, required this.amount, this.colorHex});
+  const NamedAmount({
+    required this.name,
+    required this.amount,
+    this.colorHex,
+    this.isUnassigned = false,
+  });
+
+  final bool isUnassigned;
 
   final String name;
   final int amount;

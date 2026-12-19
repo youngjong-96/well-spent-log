@@ -23,6 +23,8 @@ import 'package:well_spent_log/src/features/onboarding/onboarding_screen.dart';
 import 'package:well_spent_log/src/features/onboarding/first_record_tour.dart';
 import 'package:well_spent_log/src/features/transaction/transaction_form_sheet.dart';
 
+import 'package:well_spent_log/src/shared/formatters.dart';
+
 import '../support/fake_backup_file_store.dart';
 
 class _AlertPermissions extends NotificationService {
@@ -89,6 +91,63 @@ void main() {
     );
     await settle(tester);
   }
+
+  testWidgets('이전 달 보고서에서 숨긴 카테고리와 결제수단을 번갈아 선택하면 내역 필터가 교체된다', (tester) async {
+    await SettingsStore().setOnboardingCompleted();
+    final now = DateTime.now();
+    final month = DateTime(now.year, now.month - 1);
+    late String categoryName;
+    const methodName = '지난 카드';
+    await tester.runAsync(() async {
+      final categories = await repository.listCategories();
+      final category = categories.first;
+      categoryName = category.name;
+      final other = (await repository.listPaymentMethods()).first;
+      await repository.savePaymentMethod(name: methodName);
+      final method = (await repository.listPaymentMethods()).firstWhere(
+        (m) => m.name == methodName,
+      );
+      for (final (categoryId, paymentId, memo) in [
+        (category.id, other.id, '첫 번째 지출'),
+        (categories[1].id, method.id, '두 번째 지출'),
+      ]) {
+        await repository.addTransaction(
+          TransactionDraft(
+            type: RecordType.expense,
+            occurredAt: month,
+            amount: 1000,
+            categoryId: categoryId,
+            paymentMethodId: paymentId,
+            memo: memo,
+          ),
+        );
+      }
+      await repository.setCategoryActive(category.id, false);
+      await repository.setPaymentMethodActive(method.id, false);
+    });
+    await mount(tester, const AppShell());
+    tester.view.physicalSize = const Size(430, 3500);
+    await settle(tester);
+    for (final (label, shown, excluded) in [
+      (categoryName, '첫 번째 지출', '두 번째 지출'),
+      (methodName, '두 번째 지출', '첫 번째 지출'),
+      (categoryName, '첫 번째 지출', '두 번째 지출'),
+    ]) {
+      await tester.tap(find.text('보고서').last);
+      await settle(tester);
+      if (find.text(formatMonth(month)).evaluate().isEmpty) {
+        await tester.tap(find.byTooltip('이전 기간'));
+        await settle(tester);
+      }
+      await tester.tap(find.text(label).last);
+      await settle(tester);
+      expect(find.textContaining(formatMonth(month)), findsWidgets);
+      expect(find.byType(InputChip), findsOneWidget);
+      expect(find.widgetWithText(InputChip, label), findsOneWidget);
+      expect(find.text(shown), findsOneWidget);
+      expect(find.text(excluded), findsNothing);
+    }
+  });
 
   test('두 테마 모두 알림을 띄워서 표시한다', () {
     for (final theme in [AppTheme.light, AppTheme.dark]) {
@@ -440,9 +499,30 @@ void main() {
     });
   }
 
+  testWidgets('카테고리 손잡이를 끌면 화면과 저장 순서가 바뀐다', (tester) async {
+    await mount(tester, const CategoryBudgetScreen());
+    final before = (await tester.runAsync(repository.listCategories))!;
+    await tester.timedDrag(
+      find.byIcon(Icons.drag_handle).first,
+      const Offset(0, 80),
+      const Duration(milliseconds: 500),
+    );
+    await settle(tester);
+    expect(
+      tester.getTopLeft(find.text(before[1].name)).dy,
+      lessThan(tester.getTopLeft(find.text(before.first.name)).dy),
+    );
+    final saved = (await tester.runAsync(repository.listCategories))!;
+    expect(saved.map((item) => item.id), [
+      before[1].id,
+      before.first.id,
+      for (final item in before.skip(2)) item.id,
+    ]);
+  });
+
   testWidgets('숨긴 카테고리가 있을 때만 표시하고 다시 사용할 수 있어요', (tester) async {
     await mount(tester, const CategoryBudgetScreen());
-    final list = find.byType(ListView);
+    final list = find.byType(ReorderableListView);
     await tester.drag(list, const Offset(0, -400));
     await settle(tester);
     expect(find.text('숨긴 카테고리'), findsNothing);

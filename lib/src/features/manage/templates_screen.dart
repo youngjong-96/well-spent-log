@@ -21,7 +21,7 @@ class TemplatesScreen extends ConsumerWidget {
         actions: [
           IconButton(
             tooltip: '템플릿 추가',
-            onPressed: () => _addTemplate(context, ref),
+            onPressed: () => _showTemplateDialog(context, ref),
             icon: const Icon(Icons.add),
           ),
         ],
@@ -39,17 +39,35 @@ class TemplatesScreen extends ConsumerWidget {
             error: (error, stackTrace) =>
                 const Center(child: Text('결제수단을 불러오지 못했어요.')),
             data: (methodItems) => items.isEmpty
-                ? _EmptyTemplates(onAdd: () => _addTemplate(context, ref))
-                : ListView.separated(
+                ? _EmptyTemplates(
+                    onAdd: () => _showTemplateDialog(context, ref),
+                  )
+                : ReorderableListView.builder(
                     padding: const EdgeInsets.only(bottom: 32),
                     itemCount: items.length,
-                    separatorBuilder: (context, index) =>
-                        const Divider(height: 1, indent: 72),
+                    buildDefaultDragHandles: false,
+                    onReorderItem: (from, to) async {
+                      if (from == to) return;
+                      final ids = [for (final item in items) item.id];
+                      ids.insert(to, ids.removeAt(from));
+                      await ref
+                          .read(financeRepositoryProvider)
+                          .reorderTemplates(ids);
+                    },
                     itemBuilder: (context, index) {
                       final template = items[index];
                       return ListTile(
                         minTileHeight: 68,
-                        leading: const Icon(Icons.bookmark_outline),
+                        key: ValueKey(template.id),
+                        onTap: () =>
+                            _showTemplateDialog(context, ref, template),
+                        leading: ReorderableDragStartListener(
+                          index: index,
+                          child: const Icon(
+                            Icons.drag_handle,
+                            semanticLabel: '순서 변경',
+                          ),
+                        ),
                         title: Text(template.name),
                         subtitle: Text(
                           '${_categoryName(categoryItems, template)} · '
@@ -95,10 +113,18 @@ class TemplatesScreen extends ConsumerWidget {
         '숨긴 결제수단';
   }
 
-  Future<void> _addTemplate(BuildContext context, WidgetRef ref) async {
+  Future<void> _showTemplateDialog(
+    BuildContext context,
+    WidgetRef ref, [
+    ExpenseTemplate? template,
+  ]) async {
     final repository = ref.read(financeRepositoryProvider);
-    final categories = await repository.listCategories();
-    final methods = await repository.listPaymentMethods();
+    final categories = (await repository.listCategories(
+      includeInactive: template != null,
+    )).where((item) => item.isActive || item.id == template?.categoryId);
+    final methods = (await repository.listPaymentMethods(
+      includeInactive: template != null,
+    )).where((item) => item.isActive || item.id == template?.paymentMethodId);
     if (!context.mounted) {
       return;
     }
@@ -108,26 +134,28 @@ class TemplatesScreen extends ConsumerWidget {
       ).showSnackBar(const SnackBar(content: Text('카테고리와 결제수단을 먼저 준비해 주세요.')));
       return;
     }
-    var name = '';
-    var amount = '';
-    var categoryId = categories.first.id;
-    var paymentMethodId = methods.first.id;
+    var name = template?.name ?? '';
+    var amount = template == null ? '' : formatAmount(template.amount);
+    var categoryId = template?.categoryId ?? categories.first.id;
+    var paymentMethodId = template?.paymentMethodId ?? methods.first.id;
     final result = await showDialog<_TemplateInput>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('템플릿 추가'),
+          title: Text(template == null ? '템플릿 추가' : '템플릿 수정'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextField(
+                TextFormField(
+                  initialValue: name,
                   autofocus: true,
                   onChanged: (value) => name = value,
                   decoration: const InputDecoration(labelText: '지출명'),
                 ),
                 const SizedBox(height: 12),
-                TextField(
+                TextFormField(
+                  initialValue: amount,
                   keyboardType: TextInputType.number,
                   inputFormatters: [const AmountInputFormatter()],
                   onChanged: (value) => amount = value,
@@ -201,7 +229,16 @@ class TemplatesScreen extends ConsumerWidget {
         ),
       ),
     );
-    if (result != null) {
+    if (result == null) return;
+    if (template != null) {
+      await repository.updateTemplate(
+        id: template.id,
+        name: result.name,
+        amount: result.amount,
+        categoryId: result.categoryId,
+        paymentMethodId: result.paymentMethodId,
+      );
+    } else {
       await repository.addTemplate(
         name: result.name,
         amount: result.amount,

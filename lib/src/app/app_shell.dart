@@ -111,7 +111,20 @@ class _AppShellState extends ConsumerState<AppShell> {
     final screens = [
       HomeScreen(onOpenCategoryDetails: _openCategoryDetails),
       TransactionsScreen(controller: _transactionsController),
-      const ReportScreen(),
+      ReportScreen(
+        onOpenCategoryTransactions: (month, id, name) {
+          _transactionsController.openCategory(
+            id,
+            month: month,
+            categoryName: name,
+          );
+          _selectTab(1);
+        },
+        onOpenPaymentMethodTransactions: (month, name) {
+          _transactionsController.openPaymentMethod(month, name);
+          _selectTab(1);
+        },
+      ),
       ManageScreen(visible: _selectedIndex == 3),
     ];
     final shell = Scaffold(

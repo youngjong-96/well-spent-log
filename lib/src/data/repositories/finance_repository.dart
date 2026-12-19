@@ -21,6 +21,10 @@ import '../local/app_database.dart';
 import '../services/notification_service.dart';
 import '../settings/settings_store.dart';
 
+class LinkedRefundsException implements Exception {
+  const LinkedRefundsException();
+}
+
 class DuplicateActiveCategoryName implements Exception {
   const DuplicateActiveCategoryName();
 }
@@ -67,7 +71,12 @@ class FinanceRepository {
     final anchor = anchorDate ?? DateTime.now();
     final db = await _database.database;
     final period = await ensureBudgetPeriod(anchor);
-    final usages = await _getBudgetUsages(db, period);
+    final usages = await _getBudgetUsages(
+      db,
+      budgetPeriodId: period.id,
+      start: period.startDate,
+      endExclusive: period.endExclusive,
+    );
     final month = DateTime(anchor.year, anchor.month);
     final monthly =
         (await listTransactions(
@@ -101,6 +110,49 @@ class FinanceRepository {
       orderBy: 'sort_order, id',
     );
     return rows.map(SpendingCategory.fromMap).toList();
+  }
+
+  Future<void> reorderCategories(List<int> orderedIds) async {
+    final ids = List<int>.of(orderedIds);
+    final db = await _database.database;
+    final changed = await db.transaction((txn) async {
+      final rows = await txn.query(
+        'categories',
+        columns: ['id', 'is_active', 'sort_order'],
+        orderBy: 'sort_order, id',
+      );
+      final active = rows.where((row) => row['is_active'] == 1).toList();
+      final requested = ids.toSet();
+      if (ids.length != active.length ||
+          requested.length != ids.length ||
+          active.any((row) => !requested.contains(row['id']))) {
+        return false;
+      }
+
+      // Reuse active slots so restored categories return to their old positions.
+      // Reserve hidden slots first, even if imported data contains ties.
+      final reserved = {
+        for (final row in rows)
+          if (row['is_active'] != 1) row['sort_order'] as int,
+      };
+      int? previous;
+      for (var i = 0; i < ids.length; i++) {
+        var slot = active[i]['sort_order'] as int;
+        if (previous != null && slot <= previous) slot = previous + 1;
+        while (reserved.contains(slot)) {
+          slot++;
+        }
+        previous = slot;
+        await txn.update(
+          'categories',
+          {'sort_order': slot},
+          where: 'id = ?',
+          whereArgs: [ids[i]],
+        );
+      }
+      return true;
+    });
+    if (changed) _notifyChanged();
   }
 
   Future<List<HiddenCategory>> listHiddenCategories() async {
@@ -183,7 +235,7 @@ class FinanceRepository {
       JOIN payment_methods pm ON pm.id = et.payment_method_id
       WHERE et.is_active = 1
         AND (? = 1 OR (c.is_active = 1 AND pm.is_active = 1))
-      ORDER BY et.updated_at DESC
+      ORDER BY et.sort_order, et.id DESC
     ''',
       [includeUnavailable ? 1 : 0],
     );
@@ -376,6 +428,21 @@ class FinanceRepository {
     return id;
   }
 
+  Future<bool> hasLinkedRefunds(int expenseId) async =>
+      _hasLinkedRefunds(await _database.database, expenseId);
+
+  Future<bool> _hasLinkedRefunds(DatabaseExecutor db, int expenseId) async {
+    // Deleted refunds can be restored with their original link.
+    final rows = await db.query(
+      'transactions',
+      columns: ['id'],
+      where: 'refunded_expense_id = ? AND type = ?',
+      whereArgs: [expenseId, RecordType.refund.name],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
   Future<void> updateTransaction(
     int transactionId,
     TransactionDraft draft,
@@ -385,6 +452,11 @@ class FinanceRepository {
     final previous = await db.transaction<TransactionRecord>((txn) async {
       final record = await _getTransaction(txn, transactionId);
       if (record.isDeleted) throw StateError('Deleted transaction.');
+      if (record.type == RecordType.expense &&
+          draft.type == RecordType.refund &&
+          await _hasLinkedRefunds(txn, transactionId)) {
+        throw const LinkedRefundsException();
+      }
       await _validateReferences(txn, draft, id: transactionId);
       await txn.update(
         'transactions',
@@ -816,15 +888,44 @@ class FinanceRepository {
   }) async {
     final db = await _database.database;
     final now = DateTime.now().toIso8601String();
-    await db.insert('expense_templates', {
-      'name': name.trim(),
-      'amount': amount,
-      'category_id': categoryId,
-      'payment_method_id': paymentMethodId,
-      'is_active': 1,
-      'created_at': now,
-      'updated_at': now,
-    });
+    await db.rawInsert(
+      '''
+      INSERT INTO expense_templates
+        (name, amount, category_id, payment_method_id, created_at, updated_at, sort_order)
+      SELECT ?, ?, ?, ?, ?, ?, COALESCE(MIN(sort_order), 1) - 1
+      FROM expense_templates
+    ''',
+      [name.trim(), amount, categoryId, paymentMethodId, now, now],
+    );
+    _notifyChanged();
+  }
+
+  Future<void> updateTemplate({
+    required int id,
+    required String name,
+    required int amount,
+    required int categoryId,
+    required int paymentMethodId,
+  }) async {
+    final db = await _database.database;
+    await db.update(
+      'expense_templates',
+      {
+        'name': name.trim(),
+        'amount': amount,
+        'category_id': categoryId,
+        'payment_method_id': paymentMethodId,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    _notifyChanged();
+  }
+
+  Future<void> reorderTemplates(List<int> orderedIds) async {
+    final db = await _database.database;
+    await db.transaction((txn) => writeTemplateOrder(txn, orderedIds));
     _notifyChanged();
   }
 
@@ -838,9 +939,22 @@ class FinanceRepository {
     final reportDate = today ?? DateTime.now();
     final comparison = calculateReportComparison(month, today: reportDate);
     final db = await _database.database;
-    final period = await ensureBudgetPeriod(DateTime(month.year, month.month));
+    final period = const CalculateBudgetPeriod()(anchorDate: month);
     final start = period.startDate;
-    final end = period.endExclusive;
+    final end = DateTime(start.year, start.month + 1);
+    // Preview the same carry-forward as ensureBudgetPeriod without saving it.
+    final source = await db.query(
+      'budget_periods',
+      columns: ['id'],
+      where: '(start_date = ? AND end_date = ?) OR start_date < ?',
+      whereArgs: [
+        _dateOnly(start),
+        _dateOnly(period.endDate),
+        _dateOnly(start),
+      ],
+      orderBy: 'start_date DESC',
+      limit: 1,
+    );
     Future<int> netExpense(DateTime from, DateTime until) async {
       final rows = await db.rawQuery(
         '''
@@ -869,7 +983,12 @@ class FinanceRepository {
       final range when range.currentEndExclusive == end => totalExpense,
       final range => await netExpense(start, range.currentEndExclusive),
     };
-    final usages = await _getBudgetUsages(db, period);
+    final usages = await _getBudgetUsages(
+      db,
+      budgetPeriodId: source.isEmpty ? null : _asInt(source.first['id']),
+      start: start,
+      endExclusive: end,
+    );
     final dailyRows = await db.rawQuery(
       '''
       SELECT substr(occurred_at, 1, 10) AS date,
@@ -886,7 +1005,7 @@ class FinanceRepository {
     );
     final paymentRows = await db.rawQuery(
       '''
-      SELECT COALESCE(pm.name, '기타') AS name,
+      SELECT pm.name AS name,
         COALESCE(SUM(CASE
           WHEN t.type = 'expense' THEN t.amount
           WHEN t.type = 'refund' THEN -t.amount
@@ -915,10 +1034,7 @@ class FinanceRepository {
       previousMonthExpense: previousMonthExpense,
       previousComparisonEndDay: comparison?.previousComparisonEndDay,
       remainingBudget: totalBudget - totalExpense,
-      period: BudgetPeriodRange(
-        startDate: period.startDate,
-        endDate: period.endDate,
-      ),
+      period: period,
       budgetUsages: usages,
       dailyAmounts: dailyRows
           .map(
@@ -931,7 +1047,8 @@ class FinanceRepository {
       paymentMethodAmounts: paymentRows
           .map(
             (row) => NamedAmount(
-              name: row['name']! as String,
+              name: row['name'] as String? ?? '기타',
+              isUnassigned: row['name'] == null,
               amount: _asInt(row['amount']),
             ),
           )
@@ -1036,10 +1153,11 @@ class FinanceRepository {
   }
 
   Future<List<BudgetUsage>> _getBudgetUsages(
-    DatabaseExecutor db,
-    BudgetPeriod period,
-  ) async {
-    final endExclusive = period.endExclusive;
+    DatabaseExecutor db, {
+    required int? budgetPeriodId,
+    required DateTime start,
+    required DateTime endExclusive,
+  }) async {
     final rows = await db.rawQuery(
       '''
       SELECT c.id AS category_id, c.name AS category_name,
@@ -1061,11 +1179,7 @@ class FinanceRepository {
       HAVING c.is_active = 1 OR budget_amount > 0 OR spent_amount != 0
       ORDER BY c.sort_order, c.id
       ''',
-      [
-        period.id,
-        period.startDate.toIso8601String(),
-        endExclusive.toIso8601String(),
-      ],
+      [budgetPeriodId, start.toIso8601String(), endExclusive.toIso8601String()],
     );
     return rows
         .map(

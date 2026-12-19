@@ -12,6 +12,7 @@ import 'package:well_spent_log/src/domain/models/payment_method.dart';
 import 'package:well_spent_log/src/domain/models/transaction_draft.dart';
 import 'package:well_spent_log/src/domain/models/transaction_record.dart';
 import 'package:well_spent_log/src/features/manage/payment_methods_screen.dart';
+import 'package:well_spent_log/src/features/manage/templates_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +55,61 @@ void main() {
     await repository.removePaymentMethod(method.id);
     return method;
   }
+
+  testWidgets(
+    'edit retains hidden method and handle drag persists template order',
+    (tester) async {
+      await tester.runAsync(() async {
+        final hidden = await hideMethod();
+        await repository.addTemplate(
+          name: 'Lunch',
+          amount: 3000,
+          categoryId: 1,
+          paymentMethodId: 1,
+        );
+        await repository.addTemplate(
+          name: 'Coffee',
+          amount: 1200,
+          categoryId: 2,
+          paymentMethodId: hidden.id,
+        );
+      });
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [financeRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(home: TemplatesScreen()),
+        ),
+      );
+      await _settle(tester);
+      await _tap(tester, find.text('Coffee'));
+      expect(find.text('템플릿 수정'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Coffee'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, '1,200'), findsOneWidget);
+      expect(find.text('Travel Pay'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField).first, 'Tea');
+      await _tap(tester, find.text('저장'));
+      expect(find.text('Tea'), findsOneWidget);
+      expect(find.textContaining('숨긴 결제수단'), findsOneWidget);
+      await tester.timedDrag(
+        find.byIcon(Icons.drag_handle).first,
+        const Offset(0, 100),
+        const Duration(milliseconds: 500),
+      );
+      await _settle(tester);
+      expect(
+        tester.getTopLeft(find.text('Lunch')).dy,
+        lessThan(tester.getTopLeft(find.text('Tea')).dy),
+      );
+      final saved = await tester.runAsync(
+        () => repository.listTemplates(includeUnavailable: true),
+      );
+      expect(saved!.map((t) => t.name), ['Lunch', 'Tea']);
+      await _tap(tester, find.byTooltip('템플릿 삭제').last);
+      expect(find.text('템플릿 수정'), findsNothing);
+      await _tap(tester, find.text('삭제'));
+      expect(find.text('Tea'), findsNothing);
+    },
+  );
 
   Future<void> mount(WidgetTester tester) async {
     await tester.pumpWidget(

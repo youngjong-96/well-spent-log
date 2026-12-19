@@ -833,6 +833,56 @@ void main() {
     });
   }
 
+  for (final linkedAtSave in [false, true]) {
+    testWidgets('연결된 지출의 환불 전환을 차단한다 (저장 직전 연결: $linkedAtSave)', (
+      tester,
+    ) async {
+      final repository = _FakeSpendingRepository();
+      addTearDown(repository.dispose);
+      final refund = TransactionRecord(
+        id: 9,
+        type: RecordType.refund,
+        occurredAt: DateTime.now(),
+        amount: 500,
+        memo: '',
+        refundedExpenseId: old.id,
+      );
+      if (!linkedAtSave) repository.transactions = [refund];
+      await _openExpenseForm(
+        tester,
+        repository: repository,
+        theme: AppTheme.light,
+        record: old,
+      );
+      Future<void> tap(String text) async {
+        final target = find.text(text);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('환불/취소');
+      if (linkedAtSave) {
+        repository.transactions = [refund];
+        await tap('저장');
+      }
+      expect(
+        find.textContaining('이 지출에 연결된 환불이 있어 환불로 바꿀 수 없어요.'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>))
+            .selected,
+        {false},
+      );
+      expect(repository.updatedDrafts, isEmpty);
+      await tap('저장');
+      expect(repository.updatedDrafts.single.type, RecordType.expense);
+    });
+  }
+
   testWidgets('삭제된 원 지출은 폼에만 남고 다시 고를 수 없다', (tester) async {
     final repository = _FakeSpendingRepository()
       ..transactions = [
@@ -991,7 +1041,15 @@ class _FakeSpendingRepository extends FinanceRepository {
   }
 
   @override
+  Future<bool> hasLinkedRefunds(int expenseId) async => transactions.any(
+    (r) => r.type == RecordType.refund && r.refundedExpenseId == expenseId,
+  );
+
+  @override
   Future<void> updateTransaction(int id, TransactionDraft draft) async {
+    if (draft.type == RecordType.refund && await hasLinkedRefunds(id)) {
+      throw const LinkedRefundsException();
+    }
     updatedId = id;
     updatedDraft = draft;
     updatedDrafts.add(draft);

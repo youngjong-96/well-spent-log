@@ -354,6 +354,7 @@ class BackupService {
     await db.transaction((txn) async {
       await txn.execute('PRAGMA defer_foreign_keys = ON');
       await txn.update('transactions', {'refunded_expense_id': null});
+      var missingTemplateOrder = false;
       for (final table in _tables.reversed) {
         await txn.delete(table);
       }
@@ -364,6 +365,10 @@ class BackupService {
             throw FormatException('$table 데이터 형식이 잘못됐습니다.');
           }
           final values = Map<String, Object?>.from(row);
+          if (table == 'expense_templates' &&
+              !values.containsKey('sort_order')) {
+            missingTemplateOrder = true;
+          }
           if (table == 'categories') {
             final enabled = values.putIfAbsent('alerts_enabled', () => 1);
             if (enabled is! int || (enabled != 0 && enabled != 1)) {
@@ -387,6 +392,7 @@ class BackupService {
           );
         }
       }
+      if (missingTemplateOrder) await backfillTemplateOrder(txn);
       // Reject deferred violations inside the transaction so replacement rolls
       // back cleanly rather than failing at COMMIT on a platform driver.
       if ((await txn.rawQuery('PRAGMA foreign_key_check')).isNotEmpty) {
