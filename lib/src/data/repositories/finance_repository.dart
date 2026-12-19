@@ -21,6 +21,10 @@ import '../local/app_database.dart';
 import '../services/notification_service.dart';
 import '../settings/settings_store.dart';
 
+class LinkedRefundsException implements Exception {
+  const LinkedRefundsException();
+}
+
 class DuplicateActiveCategoryName implements Exception {
   const DuplicateActiveCategoryName();
 }
@@ -424,6 +428,21 @@ class FinanceRepository {
     return id;
   }
 
+  Future<bool> hasLinkedRefunds(int expenseId) async =>
+      _hasLinkedRefunds(await _database.database, expenseId);
+
+  Future<bool> _hasLinkedRefunds(DatabaseExecutor db, int expenseId) async {
+    // Deleted refunds can be restored with their original link.
+    final rows = await db.query(
+      'transactions',
+      columns: ['id'],
+      where: 'refunded_expense_id = ? AND type = ?',
+      whereArgs: [expenseId, RecordType.refund.name],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
   Future<void> updateTransaction(
     int transactionId,
     TransactionDraft draft,
@@ -433,6 +452,11 @@ class FinanceRepository {
     final previous = await db.transaction<TransactionRecord>((txn) async {
       final record = await _getTransaction(txn, transactionId);
       if (record.isDeleted) throw StateError('Deleted transaction.');
+      if (record.type == RecordType.expense &&
+          draft.type == RecordType.refund &&
+          await _hasLinkedRefunds(txn, transactionId)) {
+        throw const LinkedRefundsException();
+      }
       await _validateReferences(txn, draft, id: transactionId);
       await txn.update(
         'transactions',

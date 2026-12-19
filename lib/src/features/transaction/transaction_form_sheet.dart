@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/providers.dart';
+import '../../data/repositories/finance_repository.dart';
 import '../../domain/models/category.dart';
 import '../../domain/models/expense_template.dart';
 import '../../domain/models/payment_method.dart';
@@ -94,6 +95,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   int? _refundedExpenseId;
   TransactionRecord? _refundSource;
   bool _isRefund = false;
+  bool _refundBlocked = false;
   bool _saving = false;
   final _amountKey = GlobalKey();
   final _memoSectionKey = GlobalKey();
@@ -455,9 +457,17 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
                                   ],
                                   selected: {_isRefund},
                                   onSelectionChanged: (selection) {
-                                    setState(() => _isRefund = selection.first);
+                                    _selectType(selection.first);
                                   },
                                 ),
+                                if (_refundBlocked)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 8),
+                                    child: Text(
+                                      '이 지출에 연결된 환불이 있어 환불로 바꿀 수 없어요. '
+                                      '최근 삭제에 있는 환불도 포함돼요. 연결된 환불에서 원 지출 연결을 먼저 해제해 주세요.',
+                                    ),
+                                  ),
                                 const SizedBox(height: 16),
                                 DropdownButtonFormField<int>(
                                   isExpanded: true,
@@ -1144,6 +1154,20 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     return '$category · $method · $day';
   }
 
+  Future<void> _selectType(bool refund) async {
+    final record = widget.record;
+    final blocked =
+        refund &&
+        record != null &&
+        record.type == RecordType.expense &&
+        await ref.read(financeRepositoryProvider).hasLinkedRefunds(record.id);
+    if (!mounted || _saving) return;
+    setState(() {
+      _refundBlocked = blocked;
+      _isRefund = refund && !blocked;
+    });
+  }
+
   Future<void> _save(_FormOptions options) async {
     if (_saving || !_formKey.currentState!.validate()) {
       return;
@@ -1184,6 +1208,13 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
           Navigator.pop(context, id);
         }
       }
+    } on LinkedRefundsException {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _isRefund = false;
+        _refundBlocked = true;
+      });
     } catch (_) {
       if (mounted) {
         setState(() => _saving = false);

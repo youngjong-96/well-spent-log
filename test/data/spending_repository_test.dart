@@ -248,6 +248,53 @@ void main() {
     refundedExpenseId: source,
   );
 
+  for (final deleted in [false, true]) {
+    test(
+      'linked refund blocks expense conversion (deleted: $deleted)',
+      () async {
+        final id = await repository.addTransaction(draft(3000));
+        TransactionDraft refund(int amount) =>
+            draft(amount, type: RecordType.refund, source: id);
+        final linked = await repository.addTransaction(refund(500));
+        if (deleted) await repository.softDeleteTransaction(linked);
+        expect(await repository.hasLinkedRefunds(id), isTrue);
+        await expectLater(
+          repository.updateTransaction(id, draft(900, type: RecordType.refund)),
+          throwsA(isA<LinkedRefundsException>()),
+        );
+        final source = (await repository.getRefundSourceExpense(id))!;
+        expect(source.type, RecordType.expense);
+        expect(source.amount, 3000);
+        if (deleted) await repository.restoreTransaction(linked);
+        Future<TransactionRecord> readRefund() async =>
+            (await repository.listTransactions()).singleWhere(
+              (r) => r.id == linked,
+            );
+        expect((await readRefund()).refundedExpenseId, id);
+        await repository.updateTransaction(linked, refund(600));
+        expect((await readRefund()).amount, 600);
+      },
+    );
+  }
+
+  test('unlinked expense can become a refund and back', () async {
+    final id = await repository.addTransaction(draft(3000));
+    expect(await repository.hasLinkedRefunds(id), isFalse);
+    await repository.updateTransaction(
+      id,
+      draft(3000, type: RecordType.refund),
+    );
+    expect(
+      (await repository.listTransactions()).single.type,
+      RecordType.refund,
+    );
+    await repository.updateTransaction(id, draft(3000));
+    expect(
+      (await repository.listTransactions()).single.type,
+      RecordType.expense,
+    );
+  });
+
   test(
     'refund sources clamp month ends and search all active expenses',
     () async {
