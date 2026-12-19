@@ -38,7 +38,7 @@ class AppDatabase {
       path,
       options: OpenDatabaseOptions(
         singleInstance: _singleInstance,
-        version: 4,
+        version: 5,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -99,6 +99,12 @@ class AppDatabase {
               'ALTER TABLE categories ADD COLUMN alerts_enabled INTEGER NOT NULL DEFAULT 1',
             );
           }
+          if (oldVersion >= 3 && oldVersion < 5) {
+            await db.execute(
+              'ALTER TABLE expense_templates ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+          if (oldVersion < 5) await backfillTemplateOrder(db);
         },
       ),
     );
@@ -170,6 +176,7 @@ class AppDatabase {
     await db.execute('''
       CREATE TABLE expense_templates (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sort_order INTEGER NOT NULL DEFAULT 0,
         name TEXT NOT NULL,
         amount INTEGER NOT NULL,
         category_id INTEGER NOT NULL,
@@ -227,5 +234,25 @@ class AppDatabase {
     final current = _database;
     _database = null;
     await current?.close();
+  }
+}
+
+Future<void> backfillTemplateOrder(DatabaseExecutor db) async {
+  final rows = await db.query(
+    'expense_templates',
+    columns: ['id'],
+    orderBy: 'updated_at DESC, id DESC',
+  );
+  await writeTemplateOrder(db, [for (final row in rows) row['id']! as int]);
+}
+
+Future<void> writeTemplateOrder(DatabaseExecutor db, List<int> ids) async {
+  for (final (index, id) in ids.indexed) {
+    await db.update(
+      'expense_templates',
+      {'sort_order': index},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
   }
 }

@@ -188,7 +188,7 @@ class FinanceRepository {
       JOIN payment_methods pm ON pm.id = et.payment_method_id
       WHERE et.is_active = 1
         AND (? = 1 OR (c.is_active = 1 AND pm.is_active = 1))
-      ORDER BY et.updated_at DESC
+      ORDER BY et.sort_order, et.id DESC
     ''',
       [includeUnavailable ? 1 : 0],
     );
@@ -821,15 +821,44 @@ class FinanceRepository {
   }) async {
     final db = await _database.database;
     final now = DateTime.now().toIso8601String();
-    await db.insert('expense_templates', {
-      'name': name.trim(),
-      'amount': amount,
-      'category_id': categoryId,
-      'payment_method_id': paymentMethodId,
-      'is_active': 1,
-      'created_at': now,
-      'updated_at': now,
-    });
+    await db.rawInsert(
+      '''
+      INSERT INTO expense_templates
+        (name, amount, category_id, payment_method_id, created_at, updated_at, sort_order)
+      SELECT ?, ?, ?, ?, ?, ?, COALESCE(MIN(sort_order), 1) - 1
+      FROM expense_templates
+    ''',
+      [name.trim(), amount, categoryId, paymentMethodId, now, now],
+    );
+    _notifyChanged();
+  }
+
+  Future<void> updateTemplate({
+    required int id,
+    required String name,
+    required int amount,
+    required int categoryId,
+    required int paymentMethodId,
+  }) async {
+    final db = await _database.database;
+    await db.update(
+      'expense_templates',
+      {
+        'name': name.trim(),
+        'amount': amount,
+        'category_id': categoryId,
+        'payment_method_id': paymentMethodId,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    _notifyChanged();
+  }
+
+  Future<void> reorderTemplates(List<int> orderedIds) async {
+    final db = await _database.database;
+    await db.transaction((txn) => writeTemplateOrder(txn, orderedIds));
     _notifyChanged();
   }
 

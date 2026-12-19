@@ -106,6 +106,80 @@ void main() {
     await database.close();
   });
 
+  Future<void> addTemplate(String name) => repository.addTemplate(
+    name: name,
+    amount: 1000,
+    categoryId: 1,
+    paymentMethodId: 1,
+  );
+
+  Future<List<String>> templateNames() async => [
+    for (final item in await repository.listTemplates()) item.name,
+  ];
+
+  test(
+    'templates keep custom order through edits and prepend new entries',
+    () async {
+      await addTemplate('A');
+      await addTemplate('B');
+      final items = await repository.listTemplates();
+      expect(items.map((t) => t.name), ['B', 'A']);
+      await repository.reorderTemplates([items.last.id, items.first.id]);
+      expect(await templateNames(), ['A', 'B']);
+      await repository.savePaymentMethod(name: 'Card');
+      final method = (await repository.listPaymentMethods()).last;
+      await repository.updateTemplate(
+        id: items.first.id,
+        name: ' Edited ',
+        amount: 2500,
+        categoryId: 2,
+        paymentMethodId: method.id,
+      );
+      final edited = (await repository.listTemplates()).last;
+      expect(edited.id, items.first.id);
+      expect(edited.name, 'Edited');
+      expect(edited.amount, 2500);
+      expect(edited.categoryId, 2);
+      expect(edited.paymentMethodId, method.id);
+      await addTemplate('C');
+      expect(await templateNames(), ['C', 'A', 'Edited']);
+    },
+  );
+
+  test(
+    'backup restores custom order and older formats recover update order',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('template_backup_');
+      addTearDown(() => dir.delete(recursive: true));
+      final service = BackupService(
+        database,
+        exportDirectory: dir,
+        fileStore: FakeBackupFileStore(),
+      );
+      for (final name in ['A', 'B', 'C']) {
+        await addTemplate(name);
+      }
+      await repository.reorderTemplates([2, 3, 1]);
+      final bytes = await (await service.createJsonBackup()).readAsBytes();
+      await repository.reorderTemplates([1, 2, 3]);
+      expect(await templateNames(), ['A', 'B', 'C']);
+      await service.restoreJson(bytes);
+      expect(await templateNames(), ['B', 'C', 'A']);
+      final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+      expect(data['schemaVersion'], 2);
+      const days = {'A': '03', 'B': '01', 'C': '02'};
+      for (final row in data['expense_templates'] as List) {
+        row.remove('sort_order');
+        row['updated_at'] = '2026-01-${days[row['name']]}';
+      }
+      for (final version in [2, 1]) {
+        data['schemaVersion'] = version;
+        await service.restoreJson(utf8.encode(jsonEncode(data)));
+        expect(await templateNames(), ['A', 'C', 'B']);
+      }
+    },
+  );
+
   TransactionDraft draft(
     int amount, {
     RecordType type = RecordType.expense,
