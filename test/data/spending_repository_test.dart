@@ -106,6 +106,58 @@ void main() {
     await database.close();
   });
 
+  Future<List<int>> categoryIds() async => [
+    for (final item in await repository.listCategories()) item.id,
+  ];
+
+  test(
+    'category order persists across budget views and backup restore',
+    () async {
+      final original = await categoryIds();
+      final ids = original.reversed.toList();
+      await repository.reorderCategories(ids);
+      expect(await categoryIds(), ids);
+      final home = await repository.getHomeSummary(month);
+      final report = await repository.getReport(month);
+      expect(home.budgetUsages.map((usage) => usage.categoryId), ids);
+      expect(report.budgetUsages.map((usage) => usage.categoryId), ids);
+
+      final dir = await Directory.systemTemp.createTemp('category_backup_');
+      addTearDown(() => dir.delete(recursive: true));
+      final service = BackupService(
+        database,
+        exportDirectory: dir,
+        fileStore: FakeBackupFileStore(),
+      );
+      final bytes = await (await service.createJsonBackup()).readAsBytes();
+      await repository.reorderCategories(original);
+      expect(await categoryIds(), original);
+      await service.restoreJson(bytes);
+      expect(await categoryIds(), ids);
+    },
+  );
+
+  test(
+    'hidden categories retain their slots and stale orders are ignored',
+    () async {
+      final original = await categoryIds();
+      final hidden = (await repository.listCategories())[1];
+      await repository.setCategoryActive(hidden.id, false);
+      final ids = (await categoryIds()).reversed.toList();
+      await repository.reorderCategories(ids);
+      await repository.reorderCategories(original);
+      await repository.reorderCategories([...ids.skip(1), ids.last]);
+      await repository.reorderCategories([...ids.skip(1), -1]);
+      expect(await categoryIds(), ids);
+      final all = await repository.listCategories(includeInactive: true);
+      expect(all.map((item) => item.sortOrder).toSet(), hasLength(all.length));
+      expect(all[1].id, hidden.id);
+      expect(all[1].sortOrder, hidden.sortOrder);
+      await repository.setCategoryActive(hidden.id, true);
+      expect(await categoryIds(), [ids.first, hidden.id, ...ids.skip(1)]);
+    },
+  );
+
   Future<void> addTemplate(String name) => repository.addTemplate(
     name: name,
     amount: 1000,

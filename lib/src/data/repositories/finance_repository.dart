@@ -108,6 +108,49 @@ class FinanceRepository {
     return rows.map(SpendingCategory.fromMap).toList();
   }
 
+  Future<void> reorderCategories(List<int> orderedIds) async {
+    final ids = List<int>.of(orderedIds);
+    final db = await _database.database;
+    final changed = await db.transaction((txn) async {
+      final rows = await txn.query(
+        'categories',
+        columns: ['id', 'is_active', 'sort_order'],
+        orderBy: 'sort_order, id',
+      );
+      final active = rows.where((row) => row['is_active'] == 1).toList();
+      final requested = ids.toSet();
+      if (ids.length != active.length ||
+          requested.length != ids.length ||
+          active.any((row) => !requested.contains(row['id']))) {
+        return false;
+      }
+
+      // Reuse active slots so restored categories return to their old positions.
+      // Reserve hidden slots first, even if imported data contains ties.
+      final reserved = {
+        for (final row in rows)
+          if (row['is_active'] != 1) row['sort_order'] as int,
+      };
+      int? previous;
+      for (var i = 0; i < ids.length; i++) {
+        var slot = active[i]['sort_order'] as int;
+        if (previous != null && slot <= previous) slot = previous + 1;
+        while (reserved.contains(slot)) {
+          slot++;
+        }
+        previous = slot;
+        await txn.update(
+          'categories',
+          {'sort_order': slot},
+          where: 'id = ?',
+          whereArgs: [ids[i]],
+        );
+      }
+      return true;
+    });
+    if (changed) _notifyChanged();
+  }
+
   Future<List<HiddenCategory>> listHiddenCategories() async {
     final db = await _database.database;
     final rows = await db.rawQuery('''

@@ -499,9 +499,30 @@ void main() {
     });
   }
 
+  testWidgets('카테고리 손잡이를 끌면 화면과 저장 순서가 바뀐다', (tester) async {
+    await mount(tester, const CategoryBudgetScreen());
+    final before = (await tester.runAsync(repository.listCategories))!;
+    await tester.timedDrag(
+      find.byIcon(Icons.drag_handle).first,
+      const Offset(0, 80),
+      const Duration(milliseconds: 500),
+    );
+    await settle(tester);
+    expect(
+      tester.getTopLeft(find.text(before[1].name)).dy,
+      lessThan(tester.getTopLeft(find.text(before.first.name)).dy),
+    );
+    final saved = (await tester.runAsync(repository.listCategories))!;
+    expect(saved.map((item) => item.id), [
+      before[1].id,
+      before.first.id,
+      for (final item in before.skip(2)) item.id,
+    ]);
+  });
+
   testWidgets('숨긴 카테고리가 있을 때만 표시하고 다시 사용할 수 있어요', (tester) async {
     await mount(tester, const CategoryBudgetScreen());
-    final list = find.byType(ListView);
+    final list = find.byType(ReorderableListView);
     await tester.drag(list, const Offset(0, -400));
     await settle(tester);
     expect(find.text('숨긴 카테고리'), findsNothing);
