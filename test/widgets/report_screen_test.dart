@@ -27,6 +27,96 @@ void main() {
     }
   });
 
+  Future<void> pumpAnnual(WidgetTester tester, List<int> totals) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          reportProvider.overrideWith(
+            (ref, month) async => ReportSummary(
+              totalExpense: 0,
+              comparisonExpense: 0,
+              previousMonthExpense: 0,
+              remainingBudget: 0,
+              period: BudgetPeriodRange(
+                startDate: month,
+                endDate: DateTime(month.year, month.month + 1, 0),
+              ),
+              budgetUsages: const [],
+              dailyAmounts: const [],
+              paymentMethodAmounts: const [],
+              transactions: const [],
+            ),
+          ),
+
+          annualReportProvider.overrideWith(
+            (ref, year) async => AnnualSummary(
+              year: year,
+              monthlyTotals: totals,
+              categoryTotals: const [],
+              categoryTrends: const [],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(body: ReportScreen(now: DateTime(2026, 6, 10))),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('연간'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('연간 요약은 환불을 반영하고 올해와 지난 해의 평균 기준을 구분한다', (tester) async {
+    await pumpAnnual(
+      tester,
+      List.filled(12, 0)
+        ..[0] = -1000
+        ..[4] = 121005,
+    );
+    expect(find.text('연간 총지출'), findsOneWidget);
+    expect(find.text('120,005원'), findsOneWidget);
+    expect(find.text('월평균 (6개월)'), findsOneWidget);
+    expect(find.text('20,001원'), findsOneWidget);
+    expect(find.text('가장 많이 쓴 달'), findsOneWidget);
+    expect(find.text('5월 · 121,005원'), findsOneWidget);
+    await tester.tap(find.byTooltip('이전 기간'));
+    await tester.pumpAndSettle();
+    expect(find.text('120,005원'), findsOneWidget);
+    expect(find.text('월평균 (12개월)'), findsOneWidget);
+    expect(find.text('10,000원'), findsOneWidget);
+    expect(find.text('5월 · 121,005원'), findsOneWidget);
+  });
+
+  testWidgets('최고 지출이 같은 달을 요약한다', (tester) async {
+    await pumpAnnual(
+      tester,
+      List.filled(12, 0)
+        ..[2] = 5000
+        ..[4] = 5000,
+    );
+    expect(find.text('3월 외 1개 · 5,000원'), findsOneWidget);
+  });
+
+  testWidgets('지출이 없는 해에도 선택한 달의 월간 보고서를 연다', (tester) async {
+    await pumpAnnual(tester, List.filled(12, 0));
+    expect(find.text('없음'), findsOneWidget);
+    await tester.tap(find.byTooltip('이전 기간'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('11월'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('11월'));
+    await tester.pumpAndSettle();
+    expect(find.text('2025년 11월'), findsOneWidget);
+    expect(find.text('일별 지출 추이'), findsOneWidget);
+    expect(find.text('연간 총지출'), findsNothing);
+  });
+
   testWidgets('월간 보고서는 같은 이름의 카테고리를 각각 표시하고 차트로 전환한다', (tester) async {
     tester.view.physicalSize = const Size(430, 3000);
     tester.view.devicePixelRatio = 1;

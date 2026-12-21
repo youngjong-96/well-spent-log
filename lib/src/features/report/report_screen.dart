@@ -15,10 +15,12 @@ enum _ReportMode { month, year }
 class ReportScreen extends ConsumerStatefulWidget {
   const ReportScreen({
     super.key,
+    this.now,
     this.onOpenCategoryTransactions,
     this.onOpenPaymentMethodTransactions,
   });
 
+  final DateTime? now;
   final void Function(DateTime month, int id, String name)?
   onOpenCategoryTransactions;
   final void Function(DateTime month, String name)?
@@ -35,7 +37,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
+    final now = widget.now ?? DateTime.now();
     _month = DateTime(now.year, now.month);
   }
 
@@ -83,13 +85,21 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         ),
         if (_mode == _ReportMode.month)
           _MonthlyReport(
+            now: widget.now ?? DateTime.now(),
             month: _month,
             onOpenCategoryTransactions: widget.onOpenCategoryTransactions,
             onOpenPaymentMethodTransactions:
                 widget.onOpenPaymentMethodTransactions,
           )
         else
-          _AnnualReport(year: _month.year),
+          _AnnualReport(
+            year: _month.year,
+            now: widget.now ?? DateTime.now(),
+            onMonthSelected: (month) => setState(() {
+              _month = month;
+              _mode = _ReportMode.month;
+            }),
+          ),
       ],
     );
   }
@@ -146,7 +156,9 @@ class _PeriodNavigator extends StatelessWidget {
 }
 
 class _MonthlyReport extends ConsumerWidget {
+  final DateTime now;
   const _MonthlyReport({
+    required this.now,
     required this.month,
     this.onOpenCategoryTransactions,
     this.onOpenPaymentMethodTransactions,
@@ -237,7 +249,7 @@ class _MonthlyReport extends ConsumerWidget {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-              child: _InsightCards(data: data, month: month),
+              child: _InsightCards(now: now, data: data, month: month),
             ),
             const _ReportSectionTitle(title: '일별 지출 추이'),
             Padding(
@@ -290,7 +302,13 @@ class _MonthlyReport extends ConsumerWidget {
 }
 
 class _AnnualReport extends ConsumerWidget {
-  const _AnnualReport({required this.year});
+  const _AnnualReport({
+    required this.year,
+    required this.now,
+    required this.onMonthSelected,
+  });
+  final DateTime now;
+  final ValueChanged<DateTime> onMonthSelected;
 
   final int year;
 
@@ -312,7 +330,10 @@ class _AnnualReport extends ConsumerWidget {
       ),
       data: (data) => SliverList.list(
         children: [
-          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            child: _AnnualSummaryBand(data: data, now: now),
+          ),
           const _ReportSectionTitle(title: '월별 지출 추이'),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
@@ -321,6 +342,10 @@ class _AnnualReport extends ConsumerWidget {
               labels: List.generate(12, (index) => '${index + 1}월'),
               color: Theme.of(context).colorScheme.secondary,
               semanticsLabel: '$year년 월별 지출 추이',
+              rowAction: (index) => () {
+                Scrollable.of(context).position.jumpTo(0);
+                onMonthSelected(DateTime(year, index + 1));
+              },
               dateAxis: true,
             ),
           ),
@@ -378,6 +403,64 @@ class _AnnualReport extends ConsumerWidget {
   }
 }
 
+class _AnnualSummaryBand extends StatelessWidget {
+  const _AnnualSummaryBand({required this.data, required this.now});
+
+  final AnnualSummary data;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final totals = data.monthlyTotals;
+    final total = totals.reduce((a, b) => a + b);
+    final months = data.year == now.year ? now.month : 12;
+    final peak = totals.reduce(math.max);
+    final ties = totals.where((amount) => amount == peak).length;
+    final suffix = ties > 1 ? ' 외 ${ties - 1}개' : '';
+    final color = Theme.of(context).colorScheme.onSurface;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: _Metric(
+                  label: '연간 총지출',
+                  value: formatWon(total),
+                  color: color,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _Metric(
+                  label: '월평균 ($months개월)',
+                  value: formatWon((total / months).round()),
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _Metric(
+            label: '가장 많이 쓴 달',
+            value: peak <= 0
+                ? '없음'
+                : '${totals.indexOf(peak) + 1}월$suffix · ${formatWon(peak)}',
+            color: color,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SummaryBand extends StatelessWidget {
   const _SummaryBand({required this.data});
 
@@ -417,7 +500,12 @@ class _SummaryBand extends StatelessWidget {
 }
 
 class _InsightCards extends StatelessWidget {
-  const _InsightCards({required this.data, required this.month});
+  final DateTime now;
+  const _InsightCards({
+    required this.now,
+    required this.data,
+    required this.month,
+  });
 
   final ReportSummary data;
   final DateTime month;
@@ -435,7 +523,6 @@ class _InsightCards extends StatelessWidget {
         ? (comparedExpense == 0 ? '변화 없음' : noPreviousExpense)
         : '${((difference.abs() / previous.abs()) * 100).round()}% '
               '${difference >= 0 ? '증가' : '감소'}';
-    final now = DateTime.now();
     final selectedMonth = DateTime(month.year, month.month);
     final currentMonth = DateTime(now.year, now.month);
     final elapsedDays = selectedMonth.isAfter(currentMonth)
