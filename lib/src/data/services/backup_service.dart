@@ -355,6 +355,7 @@ class BackupService {
       await txn.execute('PRAGMA defer_foreign_keys = ON');
       await txn.update('transactions', {'refunded_expense_id': null});
       var missingTemplateOrder = false;
+      var missingPaymentMethodOrder = false;
       for (final table in _tables.reversed) {
         await txn.delete(table);
       }
@@ -368,6 +369,9 @@ class BackupService {
           if (table == 'expense_templates' &&
               !values.containsKey('sort_order')) {
             missingTemplateOrder = true;
+          }
+          if (table == 'payment_methods' && !values.containsKey('sort_order')) {
+            missingPaymentMethodOrder = true;
           }
           if (table == 'categories') {
             final enabled = values.putIfAbsent('alerts_enabled', () => 1);
@@ -393,6 +397,7 @@ class BackupService {
         }
       }
       if (missingTemplateOrder) await backfillTemplateOrder(txn);
+      if (missingPaymentMethodOrder) await backfillPaymentMethodOrder(txn);
       // Reject deferred violations inside the transaction so replacement rolls
       // back cleanly rather than failing at COMMIT on a platform driver.
       if ((await txn.rawQuery('PRAGMA foreign_key_check')).isNotEmpty) {

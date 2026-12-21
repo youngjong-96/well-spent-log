@@ -38,7 +38,7 @@ class AppDatabase {
       path,
       options: OpenDatabaseOptions(
         singleInstance: _singleInstance,
-        version: 5,
+        version: 6,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -105,6 +105,12 @@ class AppDatabase {
             );
           }
           if (oldVersion < 5) await backfillTemplateOrder(db);
+          if (oldVersion >= 3 && oldVersion < 6) {
+            await db.execute(
+              'ALTER TABLE payment_methods ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0',
+            );
+          }
+          if (oldVersion < 6) await backfillPaymentMethodOrder(db);
         },
       ),
     );
@@ -126,6 +132,7 @@ class AppDatabase {
     await db.execute('''
       CREATE TABLE payment_methods (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sort_order INTEGER NOT NULL DEFAULT 0,
         name TEXT NOT NULL CHECK(length(trim(name)) > 0),
         is_active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
@@ -224,6 +231,7 @@ class AppDatabase {
     }
     await db.insert('payment_methods', {
       'name': '현금',
+      'sort_order': 0,
       'is_active': 1,
       'created_at': now,
       'updated_at': now,
@@ -253,6 +261,22 @@ Future<void> writeTemplateOrder(DatabaseExecutor db, List<int> ids) async {
       {'sort_order': index},
       where: 'id = ?',
       whereArgs: [id],
+    );
+  }
+}
+
+Future<void> backfillPaymentMethodOrder(DatabaseExecutor db) async {
+  final rows = await db.query(
+    'payment_methods',
+    columns: ['id'],
+    orderBy: 'id',
+  );
+  for (final (index, row) in rows.indexed) {
+    await db.update(
+      'payment_methods',
+      {'sort_order': index},
+      where: 'id = ?',
+      whereArgs: [row['id']],
     );
   }
 }

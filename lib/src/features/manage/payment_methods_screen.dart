@@ -34,52 +34,80 @@ class PaymentMethodsScreen extends ConsumerWidget {
                 child: const Text('다시 불러오기'),
               ),
             ),
-            data: (methods) => ListView(
+            data: (methods) => ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              itemCount: methods.length,
+              onReorderItem: (from, to) async {
+                if (from == to) return;
+                final ids = [for (final method in methods) method.id];
+                ids.insert(to, ids.removeAt(from));
+                await ref
+                    .read(financeRepositoryProvider)
+                    .reorderPaymentMethods(ids);
+              },
               padding: const EdgeInsets.only(bottom: 100),
-              children: [
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('현금, 국민카드, 삼성카드, 네이버페이처럼 원하는 이름으로 등록해 주세요.'),
-                ),
-                if (methods.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('결제수단을 추가해 주세요.'),
-                  ),
-                for (final method in methods)
-                  ListTile(
-                    leading: const Icon(Icons.payments_outlined),
-                    title: Text(method.name),
-                    onTap: () => _edit(context, method),
-                    trailing: IconButton(
-                      tooltip: '결제수단 삭제',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => _remove(context, ref, method),
-                    ),
-                  ),
-                if (hiddenMethods.hasError)
-                  Center(
-                    child: OutlinedButton(
-                      onPressed: () =>
-                          ref.invalidate(hiddenPaymentMethodsProvider),
-                      child: const Text('숨긴 결제수단 다시 불러오기'),
-                    ),
-                  ),
-                if (hiddenMethods.value case final hidden?)
-                  HiddenItemsSection(
-                    title: '숨긴 결제수단',
-                    items: [
-                      for (final item in hidden)
-                        HiddenItemTile(
-                          leading: const Icon(Icons.payments_outlined),
-                          name: item.method.name,
-                          transactionCount: item.transactionCount,
-                          onRestore: () =>
-                              _restore(context, ref, item.method.id),
+              header: const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('현금, 국민카드, 삼성카드, 네이버페이처럼 원하는 이름으로 등록해 주세요.'),
+              ),
+              itemBuilder: (context, index) {
+                final method = methods[index];
+                return ListTile(
+                  key: ValueKey(method.id),
+                  leading: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ReorderableDragStartListener(
+                        index: index,
+                        child: const Icon(
+                          Icons.drag_handle,
+                          semanticLabel: '순서 변경',
                         ),
+                      ),
+                      const SizedBox(width: 12),
+                      const Icon(Icons.payments_outlined),
                     ],
                   ),
-              ],
+                  title: Text(method.name),
+                  onTap: () => _edit(context, method),
+                  trailing: IconButton(
+                    tooltip: '결제수단 삭제',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () => _remove(context, ref, method),
+                  ),
+                );
+              },
+              footer: Column(
+                children: [
+                  if (methods.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text('결제수단을 추가해 주세요.'),
+                    ),
+                  if (hiddenMethods.hasError)
+                    Center(
+                      child: OutlinedButton(
+                        onPressed: () =>
+                            ref.invalidate(hiddenPaymentMethodsProvider),
+                        child: const Text('숨긴 결제수단 다시 불러오기'),
+                      ),
+                    ),
+                  if (hiddenMethods.value case final hidden?)
+                    HiddenItemsSection(
+                      title: '숨긴 결제수단',
+                      items: [
+                        for (final item in hidden)
+                          HiddenItemTile(
+                            leading: const Icon(Icons.payments_outlined),
+                            name: item.method.name,
+                            transactionCount: item.transactionCount,
+                            onRestore: () =>
+                                _restore(context, ref, item.method.id),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
             ),
           ),
     );

@@ -121,6 +121,29 @@ void main() {
     await _settle(tester);
   }
 
+  testWidgets('dragging a payment handle updates and saves the order', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      await hideMethod();
+      await repository.savePaymentMethod(name: 'Card');
+    });
+    await mount(tester);
+    expect(find.byIcon(Icons.drag_handle), findsNWidgets(2));
+    await tester.timedDrag(
+      find.byIcon(Icons.drag_handle).first,
+      const Offset(0, 80),
+      const Duration(milliseconds: 500),
+    );
+    await _settle(tester);
+    expect(
+      tester.getTopLeft(find.text('Card')).dy,
+      lessThan(tester.getTopLeft(find.text('현금')).dy),
+    );
+    final saved = await tester.runAsync(() => repository.listPaymentMethods());
+    expect(saved!.map((method) => method.name), ['Card', '현금']);
+  });
+
   Future<void> enterName(WidgetTester tester, String name) async {
     await tester.enterText(find.byType(TextFormField), name);
     await _tap(tester, find.text('저장'));

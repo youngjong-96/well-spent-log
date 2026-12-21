@@ -1080,6 +1080,11 @@ class _FakeSpendingRepository extends FinanceRepository {
   Future<List<HiddenPaymentMethod>> listHiddenPaymentMethods() async => [];
 
   @override
+  Future<HiddenPaymentMethod?> findHiddenPaymentMethodByName(
+    String name,
+  ) async => null;
+
+  @override
   Future<void> savePaymentMethod({int? id, required String name}) async {
     if (id == null) {
       _methods.add(
