@@ -200,7 +200,10 @@ final rangeTransactionsProvider = FutureProvider.autoDispose
 final allPeriodTransactionSearchProvider = FutureProvider.autoDispose
     .family<List<TransactionRecord>, String>((ref, query) async {
       ref.watch(dataRevisionProvider);
-      return ref.watch(financeRepositoryProvider).searchTransactions(query);
+      final repository = ref.watch(financeRepositoryProvider);
+      return query.isEmpty
+          ? repository.listTransactions()
+          : repository.searchTransactions(query);
     });
 
 final reportProvider = FutureProvider.family<ReportSummary, DateTime>((

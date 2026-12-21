@@ -259,7 +259,10 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         ),
         query: _query,
       )),
-      _PeriodMode.all when _query.isNotEmpty =>
+      _PeriodMode.all
+          when _query.isNotEmpty ||
+              _categoryFilterId != null ||
+              _paymentFilter != null =>
         allPeriodTransactionSearchProvider(_query),
       _ => null,
     };
@@ -415,11 +418,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
               ),
             ),
           )
-        else if (_mode == _PeriodMode.all && !searching)
+        else if (_mode == _PeriodMode.all && provider == null)
           const SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.all(16),
-              child: Text('검색어를 입력해 주세요'),
+              child: Text('검색어를 입력하거나 카테고리·결제수단을 선택해 주세요'),
             ),
           )
         else ...[
@@ -535,6 +538,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     var month = _month;
     var range = _customRange;
     var category = _categoryFilterId;
+    var selectedName = _categoryFilterName;
+    var selectedColor = _categoryHex;
     var payment = _paymentFilter;
     var sort = _sort;
 
@@ -655,38 +660,79 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                                 ),
                               ],
                             ),
-                          section('카테고리', [
-                            choice(
-                              '전체',
-                              category == null,
-                              () => update(() => category = null),
-                            ),
-                            for (final entry in categories.entries)
-                              choice(
-                                entry.value,
-                                category == entry.key,
-                                () => update(() => category = entry.key),
-                                avatar: CategoryIconBadge(
-                                  name: entry.value,
-                                  colorHex: colors[entry.key],
-                                  size: 24,
-                                  radius: 8,
-                                ),
-                              ),
-                          ]),
-                          section('결제수단', [
-                            choice(
-                              '전체',
-                              payment == null,
-                              () => update(() => payment = null),
-                            ),
-                            for (final name in payments)
-                              choice(
-                                name,
-                                payment == name,
-                                () => update(() => payment = name),
-                              ),
-                          ]),
+                          Consumer(
+                            builder: (context, ref, _) {
+                              final all = mode == _PeriodMode.all;
+                              final active = all
+                                  ? ref.watch(categoriesProvider).value
+                                  : null;
+                              final options = <int, String>{
+                                if (!all) ...categories,
+                                if (active != null)
+                                  for (final item in active) item.id: item.name,
+                                ?category: selectedName ?? '선택한 카테고리',
+                              };
+                              final optionColors = <int, String?>{
+                                if (!all) ...colors,
+                                if (active != null)
+                                  for (final item in active)
+                                    item.id: item.colorHex,
+                                ?category: selectedColor,
+                              };
+                              final methods = <String>{
+                                if (!all)
+                                  ...payments
+                                else
+                                  ...?ref
+                                      .watch(paymentMethodsProvider)
+                                      .value
+                                      ?.map((item) => item.name),
+                                ?payment,
+                              };
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  section('카테고리', [
+                                    choice(
+                                      '전체',
+                                      category == null,
+                                      () => update(() => category = null),
+                                    ),
+                                    for (final entry in options.entries)
+                                      choice(
+                                        entry.value,
+                                        category == entry.key,
+                                        () => update(() {
+                                          category = entry.key;
+                                          selectedName = entry.value;
+                                          selectedColor =
+                                              optionColors[entry.key];
+                                        }),
+                                        avatar: CategoryIconBadge(
+                                          name: entry.value,
+                                          colorHex: optionColors[entry.key],
+                                          size: 24,
+                                          radius: 8,
+                                        ),
+                                      ),
+                                  ]),
+                                  section('결제수단', [
+                                    choice(
+                                      '전체',
+                                      payment == null,
+                                      () => update(() => payment = null),
+                                    ),
+                                    for (final name in methods)
+                                      choice(
+                                        name,
+                                        payment == name,
+                                        () => update(() => payment = name),
+                                      ),
+                                  ]),
+                                ],
+                              );
+                            },
+                          ),
                           section('정렬', [
                             for (final option in _TransactionSort.values)
                               choice(
@@ -719,8 +765,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         _month = month;
         _customRange = range;
         _categoryFilterId = category;
-        _categoryFilterName = categories[category];
-        _categoryHex = colors[category];
+        _categoryFilterName = category == null ? null : selectedName;
+        _categoryHex = category == null ? null : selectedColor;
         _paymentFilter = payment;
         _sort = sort;
       });
