@@ -28,15 +28,6 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  final Set<int> _amountCategoryIds = {};
-  final _budgetScrollController = ScrollController();
-
-  @override
-  void dispose() {
-    _budgetScrollController.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final summary = ref.watch(homeSummaryProvider);
@@ -83,27 +74,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 sliver: SliverToBoxAdapter(
                   child: _BudgetSummary(
                     allowance: allowance,
+                    month: data.month,
+                    today: today,
                     spentAmount: data.monthlyExpense.amount,
                     totalBudget: totalBudget,
                   ),
                 ),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                sliver: SliverToBoxAdapter(
-                  child: _MonthProgressCard(month: data.month, now: today),
-                ),
-              ),
-              SliverPadding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 sliver: SliverToBoxAdapter(
-                  child: Row(
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
                     children: [
-                      const Expanded(child: _SectionTitle(title: '예산 현황')),
+                      const _SectionTitle(title: '카테고리별 예산'),
                       Text(
-                        '${data.budgetUsages.length}개',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
+                        '${data.budgetUsages.length}개 · 사용 / 예산',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -120,39 +110,32 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               else
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-                  sliver: SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: 220,
-                      child: ListView.separated(
-                        controller: _budgetScrollController,
-                        scrollDirection: Axis.horizontal,
-                        itemCount: data.budgetUsages.length,
-                        separatorBuilder: (context, index) =>
+                  sliver: SliverList.separated(
+                    itemCount: (data.budgetUsages.length + 1) ~/ 2,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, row) {
+                      Widget card(int index) {
+                        if (index >= data.budgetUsages.length) {
+                          return const SizedBox.shrink();
+                        }
+                        final usage = data.budgetUsages[index];
+                        return _BudgetCategoryCard(
+                          usage: usage,
+                          onViewDetails: () => _showCategoryDetails(usage),
+                        );
+                      }
+
+                      return IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: card(row * 2)),
                             const SizedBox(width: 10),
-                        itemBuilder: (context, index) {
-                          final usage = data.budgetUsages[index];
-                          return SizedBox(
-                            width: 164,
-                            child: _BudgetCategoryCard(
-                              usage: usage,
-                              showAmount: _amountCategoryIds.contains(
-                                usage.categoryId,
-                              ),
-                              onToggleDisplay: () {
-                                setState(() {
-                                  if (!_amountCategoryIds.add(
-                                    usage.categoryId,
-                                  )) {
-                                    _amountCategoryIds.remove(usage.categoryId);
-                                  }
-                                });
-                              },
-                              onViewDetails: () => _showCategoryDetails(usage),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
+                            Expanded(child: card(row * 2 + 1)),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               const SliverPadding(
@@ -345,7 +328,10 @@ class _MonthChip extends StatelessWidget {
 
 class _BudgetSummary extends StatelessWidget {
   final DailyAllowance? allowance;
+  final DateTime month, today;
   const _BudgetSummary({
+    required this.month,
+    required this.today,
     required this.allowance,
     required this.spentAmount,
     required this.totalBudget,
@@ -358,14 +344,12 @@ class _BudgetSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final remaining = totalBudget - spentAmount;
-    final ratio = totalBudget == 0 ? 0.0 : spentAmount / totalBudget;
-    final usedPercent = totalBudget == 0 ? 0 : (ratio * 100).floor();
     final remainingLabel = totalBudget == 0
         ? '예산 미설정'
         : remaining < 0
         ? '${formatWon(remaining.abs())} 초과'
         : formatWon(remaining);
-    final daily = allowance;
+
     return Card(
       margin: EdgeInsets.zero,
       elevation: 0,
@@ -408,30 +392,7 @@ class _BudgetSummary extends StatelessWidget {
                           ),
                     ),
                   ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: LinearProgressIndicator(
-                          value: ratio.clamp(0, 1),
-                          color: ratio >= 1 ? scheme.secondary : scheme.primary,
-                          backgroundColor: scheme.surface.withValues(
-                            alpha: 0.7,
-                          ),
-                          minHeight: 9,
-                          borderRadius: BorderRadius.circular(5),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        totalBudget == 0 ? '예산 없음' : '$usedPercent% 사용',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   Divider(height: 1, color: scheme.outline),
                   const SizedBox(height: 16),
                   Row(
@@ -456,10 +417,14 @@ class _BudgetSummary extends StatelessWidget {
               ),
             ),
           ),
-          if (daily != null) ...[
-            Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
-            _DailyAllowanceStrip(allowance: daily),
-          ],
+          Divider(height: 1, thickness: 1, color: scheme.outlineVariant),
+          _BudgetComparison(
+            month: month,
+            today: today,
+            budget: totalBudget,
+            spent: spentAmount,
+            allowance: allowance,
+          ),
         ],
       ),
     );
@@ -505,7 +470,6 @@ class _DailyAllowanceStrip extends StatelessWidget {
     final tone = toneFor(allowance.pace, theme.brightness);
     final badge = tone.badge;
     final amount = allowance.dailyAmount;
-    // The depleted message already includes the headline as its first sentence.
     final parts = allowance.message.split('. ');
     final headline = amount == null
         ? '${parts.first}.'
@@ -521,173 +485,48 @@ class _DailyAllowanceStrip extends StatelessWidget {
       container: true,
       excludeSemantics: true,
       label: badge == null ? description : '$description $badge.',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-        color: tone.background,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                Text(
-                  headline,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: tone.foreground,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (badge != null)
-                  Container(
-                    decoration: ShapeDecoration(
-                      color: tone.pill,
-                      shape: const StadiumBorder(),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
-                    child: Text(
-                      badge,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: tone.foreground,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              caption,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: tone.foreground,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MonthProgressCard extends StatelessWidget {
-  const _MonthProgressCard({required this.month, required this.now});
-
-  final DateTime month;
-  final DateTime now;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final selectedMonth = DateTime(month.year, month.month);
-    final currentMonth = DateTime(now.year, now.month);
-    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
-    final isCurrentMonth = selectedMonth == currentMonth;
-    final day = selectedMonth.isBefore(currentMonth)
-        ? daysInMonth
-        : selectedMonth.isAfter(currentMonth)
-        ? 1
-        : now.day;
-    final progress = day / daysInMonth;
-    final percent = (progress * 100).round();
-    final markerLabel = isCurrentMonth ? '$day일 오늘' : '$day일';
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: scheme.outlineVariant),
-      ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('이번 달 진행률', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 16),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              const markerWidth = 72.0;
-              final markerLeft =
-                  (constraints.maxWidth - markerWidth) * progress.clamp(0, 1);
-              return SizedBox(
-                height: 61,
-                child: Stack(
-                  children: [
-                    Positioned(
-                      left: markerLeft,
-                      top: 0,
-                      width: markerWidth,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        decoration: BoxDecoration(
-                          color: scheme.primary,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Text(
-                          markerLabel,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(
-                                color: scheme.onPrimary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: 38,
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        color: scheme.secondary,
-                        backgroundColor: scheme.surfaceContainerHighest,
-                        minHeight: 6,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    ),
-                    Positioned(
-                      left: 0,
-                      bottom: 0,
-                      child: Text(
-                        '1일',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                    Positioned(
-                      right: 0,
-                      bottom: 0,
-                      child: Text(
-                        '$daysInMonth일',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                  ],
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Text(
+                headline,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: tone.foreground,
+                  fontWeight: FontWeight.w800,
                 ),
-              );
-            },
+              ),
+              if (badge != null)
+                Container(
+                  decoration: ShapeDecoration(
+                    color: tone.pill,
+                    shape: const StadiumBorder(),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    badge,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: tone.foreground,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+            ],
           ),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              '이번 달의 $percent%가 지났어요',
-              textAlign: TextAlign.center,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
-            ),
+          const SizedBox(height: 6),
+          Text(
+            caption,
+            style: theme.textTheme.bodyMedium?.copyWith(color: tone.foreground),
           ),
         ],
       ),
@@ -695,17 +534,129 @@ class _MonthProgressCard extends StatelessWidget {
   }
 }
 
-class _BudgetCategoryCard extends StatelessWidget {
-  const _BudgetCategoryCard({
-    required this.usage,
-    required this.showAmount,
-    required this.onToggleDisplay,
-    required this.onViewDetails,
+class _BudgetComparison extends StatelessWidget {
+  const _BudgetComparison({
+    required this.month,
+    required this.today,
+    required this.budget,
+    required this.spent,
+    required this.allowance,
   });
+  final DateTime month, today;
+  final int budget, spent;
+  final DailyAllowance? allowance;
+
+  String _summary(int offset, int used, int datePercent, int remainingDays) {
+    if (budget == 0) {
+      return '관리에서 예산을 설정하면 날짜와 비교해 드려요';
+    }
+    if (offset > 0) {
+      return '아직 시작하지 않은 달이에요';
+    }
+    final excess = spent - budget;
+    if (offset < 0) {
+      return excess > 0
+          ? '지난 달 예산을 ${formatWon(excess)} 넘었어요'
+          : '지난 달의 예산 $used%를 사용했어요';
+    }
+    final difference = used - datePercent;
+    final message = switch (excess) {
+      > 0 => '예산을 ${formatWon(excess)} 넘었어요',
+      0 => '예산을 모두 썼어요',
+      _ when difference == 0 => '날짜 흐름과 예산 사용이 비슷해요',
+      _ => '날짜보다 예산 ${difference.abs()}%p ${difference < 0 ? '덜' : '더'} 썼어요',
+    };
+    return '$message · 남은 $remainingDays일';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final tone = toneFor(
+      allowance?.pace ?? BudgetPace.starting,
+      theme.brightness,
+    );
+    final offset = (month.year - today.year) * 12 + month.month - today.month;
+    final days = DateUtils.getDaysInMonth(month.year, month.month);
+    final elapsed = offset < 0
+        ? 1.0
+        : offset > 0
+        ? 0.0
+        : today.day / days;
+    final datePercent = (elapsed * 100).round();
+    final used = budget == 0 ? 0 : spent * 100 ~/ budget;
+    final summary = _summary(offset, used, datePercent, days - today.day + 1);
+    TableRow bar(String label, double value, String text, Color color) =>
+        TableRow(
+          children: [
+            Text(label),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              child: BudgetProgressBar(value: value, color: color),
+            ),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(text),
+            ),
+          ],
+        );
+    return ColoredBox(
+      color: tone.background,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: DefaultTextStyle(
+          style: theme.textTheme.bodySmall!.copyWith(
+            color: tone.foreground,
+            fontWeight: FontWeight.w600,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (allowance case final daily?) ...[
+                _DailyAllowanceStrip(allowance: daily),
+                const SizedBox(height: 10),
+              ],
+              Table(
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                columnWidths: const {
+                  0: IntrinsicColumnWidth(),
+                  2: MinColumnWidth(
+                    IntrinsicColumnWidth(),
+                    FractionColumnWidth(.44),
+                  ),
+                },
+                children: [
+                  bar(
+                    '날짜',
+                    elapsed,
+                    '$datePercent% 지남',
+                    scheme.onSurfaceVariant,
+                  ),
+                  bar(
+                    '예산',
+                    budget == 0 ? 0 : (spent / budget).clamp(0, 1),
+                    budget == 0 ? '예산 없음' : '$used% 사용',
+                    used >= 100 ? scheme.secondary : scheme.primary,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(summary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BudgetCategoryCard extends StatelessWidget {
+  const _BudgetCategoryCard({required this.usage, required this.onViewDetails});
 
   final BudgetUsage usage;
-  final bool showAmount;
-  final VoidCallback onToggleDisplay;
+
   final VoidCallback onViewDetails;
 
   @override
@@ -713,92 +664,90 @@ class _BudgetCategoryCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final ratio = usage.usedRatio.clamp(0.0, 1.0);
     final progressColor = switch (usage.usedPercent) {
-      >= 100 => scheme.secondary,
       >= 80 => scheme.secondary,
       >= 50 => scheme.primary,
       _ => colorFromHex(usage.colorHex),
     };
-    final valueText = showAmount
-        ? '${usage.spentAmount.format()} / ${usage.budgetAmount.format()}'
-        : usage.budgetAmount.amount == 0
-        ? '예산 미설정'
-        : '${usage.usedPercent}%';
-
-    return Card(
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onToggleDisplay,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 14, 10, 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  CategoryIconBadge(
-                    name: usage.categoryName,
-                    colorHex: usage.colorHex,
-                  ),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Text(
-                      usage.categoryName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
+    final hasBudget = usage.budgetAmount.amount > 0;
+    final text = Theme.of(context).textTheme;
+    final spent = usage.spentAmount.format();
+    final budget = hasBudget ? usage.budgetAmount.format() : '예산 미설정';
+    return Semantics(
+      button: true,
+      label: '${usage.categoryName} 내역 보기',
+      value: [
+        if (usage.isHidden) '숨김',
+        spent,
+        budget,
+        if (hasBudget) '${usage.usedPercent}% 사용',
+      ].join(', '),
+      excludeSemantics: true,
+      onTap: onViewDetails,
+      child: Card(
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: onViewDetails,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    CategoryIconBadge(
+                      name: usage.categoryName,
+                      colorHex: usage.colorHex,
+                      size: 24,
+                      radius: 8,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        usage.categoryName,
+                        style: text.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                  ),
-                  if (usage.isHidden)
-                    Text('숨김', style: Theme.of(context).textTheme.labelSmall),
-                ],
-              ),
-              const SizedBox(height: 14),
-              SizedBox(
-                height: 30,
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      valueText,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
+                    if (hasBudget)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 48),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            '${usage.usedPercent}%',
+                            style: text.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              BudgetProgressBar(value: ratio, color: progressColor),
-              const Spacer(),
-              const Divider(height: 1),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: onViewDetails,
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    minimumSize: const Size(0, 40),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
+                if (usage.isHidden) Text('숨김', style: text.labelSmall),
+                const SizedBox(height: 10),
+                Text.rich(
+                  TextSpan(
                     children: [
-                      Text('내역 보기'),
-                      SizedBox(width: 2),
-                      Icon(Icons.chevron_right, size: 18),
+                      TextSpan(
+                        text: spent,
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      TextSpan(text: ' / $budget'),
                     ],
                   ),
+                  style: text.bodySmall,
                 ),
-              ),
-            ],
+                const Spacer(),
+                const SizedBox(height: 8),
+                BudgetProgressBar(value: ratio, color: progressColor),
+              ],
+            ),
           ),
         ),
       ),

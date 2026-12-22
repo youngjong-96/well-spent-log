@@ -606,8 +606,6 @@ void main() {
       if (screen == 'home') {
         await tester.tap(find.text('식비'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('내역 보기'));
-        await tester.pumpAndSettle();
       }
       await tester.tap(find.byType(PopupMenuButton<String>));
       await tester.pumpAndSettle();
