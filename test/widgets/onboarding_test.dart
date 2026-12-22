@@ -250,7 +250,9 @@ void main() {
     bool enabled() => tester.widget<SwitchListTile>(tile).value;
     expect(enabled(), isTrue);
     expect(find.text('설정 열기'), findsNothing);
-    expect(find.text('카테고리별 알림 · 8개 중 8개 켜짐'), findsOneWidget);
+    expect(find.text('카테고리별 알림'), findsOneWidget);
+    expect(find.text('카테고리마다 따로 설정'), findsOneWidget);
+    expect(find.text('8개 중 8개'), findsOneWidget);
 
     await tester.tap(tile);
     await tester.pumpAndSettle();
@@ -282,8 +284,8 @@ void main() {
       const Scaffold(body: ManageScreen()),
       notificationService: _AlertPermissions(),
     );
-    final allOn = find.text('카테고리별 알림 · 7개 중 7개 켜짐');
-    await tapLabel(tester, '카테고리별 알림 · 7개 중 7개 켜짐');
+    final allOn = find.text('7개 중 7개');
+    await tapLabel(tester, '7개 중 7개');
     final tiles = find.byType(SwitchListTile);
     Iterable<bool> values() =>
         tester.widgetList<SwitchListTile>(tiles).map((tile) => tile.value);
@@ -294,14 +296,14 @@ void main() {
     await tester.pageBack();
     await settle(tester);
     expect(allOn, findsNothing);
-    await tapLabel(tester, '카테고리별 알림 · 7개 중 6개 켜짐');
+    await tapLabel(tester, '7개 중 6개');
     await tapLabel(tester, '모두 켜기');
     expect(values(), everyElement(isTrue));
     await tapLabel(tester, '모두 끄기');
     expect(values(), everyElement(isFalse));
     await tester.pageBack();
     await settle(tester);
-    expect(find.text('카테고리별 알림 · 7개 중 0개 켜짐'), findsOneWidget);
+    expect(find.text('7개 중 0개'), findsOneWidget);
     final categories = await tester.runAsync(
       () => repository.listCategories(includeInactive: true),
     );
@@ -572,6 +574,7 @@ void main() {
       () => repository.addCategory(name: '나만의 분류', colorHex: '#84B6E2'),
     );
     await mount(tester, const Scaffold(body: ManageScreen()));
+    await tester.ensureVisible(find.text('온보딩 다시 보기'));
     await tester.tap(find.text('온보딩 다시 보기'));
     await settle(tester);
     await tester.tap(find.text('시작하기'));
