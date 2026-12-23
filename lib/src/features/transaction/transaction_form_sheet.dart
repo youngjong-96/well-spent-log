@@ -407,6 +407,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
                                     ),
                                   ),
                                   const SizedBox(height: 8),
+                                  _memoSuggestions(),
                                   _quickAmounts(),
                                   if (_editingMemo) ...[
                                     const SizedBox(height: 12),
@@ -713,6 +714,78 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     );
   }
 
+  Widget _memoSuggestions() {
+    final categoryId = _categoryId;
+    if (categoryId == null) return const SizedBox.shrink();
+    return Consumer(
+      builder: (context, ref, _) {
+        final suggestions = ref
+            .watch(categoryMemoSuggestionsProvider(categoryId))
+            .asData
+            ?.value;
+        if (suggestions == null || suggestions.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _memoController,
+          builder: (context, value, _) {
+            final query = value.text.trim().toLowerCase();
+            final matches = suggestions.where((memo) {
+              final text = memo.toLowerCase();
+              return text != query && text.contains(query);
+            }).toList();
+            return AnimatedSize(
+              duration: const Duration(milliseconds: 150),
+              alignment: Alignment.topLeft,
+              child: matches.isEmpty
+                  ? const SizedBox.shrink()
+                  : TextFieldTapRegion(
+                      child: SingleChildScrollView(
+                        key: ValueKey(categoryId),
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final memo in matches)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  right: 6,
+                                  bottom: 6,
+                                ),
+                                child: ActionChip(
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  label: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 200,
+                                    ),
+                                    child: Text(
+                                      memo,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    _memoController.value = TextEditingValue(
+                                      text: memo,
+                                      selection: TextSelection.collapsed(
+                                        offset: memo.length,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _quickAmounts() => TextFieldTapRegion(
     child: Row(
       children: [
@@ -856,6 +929,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
                             trailing: const Icon(Icons.edit, size: 20),
                           ),
                           const SizedBox(height: 11),
+                          _memoSuggestions(),
                           firstRecordSummary(
                             _selectionSummary(options),
                             _onboardingDetails,

@@ -36,6 +36,56 @@ void main() {
     await database.close();
   });
 
+  test(
+    'memo suggestions rank active category history by count and recency',
+    () async {
+      final categories = await repository.listCategories();
+      final category = categories.first.id;
+      final method = (await repository.listPaymentMethods()).first.id;
+      final db = await database.database;
+      Future<int> add(String memo, int day, {int? other}) async {
+        final id = await repository.addTransaction(
+          TransactionDraft(
+            type: RecordType.expense,
+            occurredAt: DateTime(2025, 1, day),
+            amount: 100,
+            memo: memo,
+            categoryId: other ?? category,
+            paymentMethodId: method,
+          ),
+        );
+        // Normal writes already trim the memo.
+        await db.update(
+          'transactions',
+          {'memo': memo},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        return id;
+      }
+
+      await add('Coffee', 1);
+      await add(' Coffee\t', 2);
+      await add('Tea', 5);
+      await add('Lunch', 5);
+      await add('Bread', 3);
+      await add('', 6);
+      await add(' \t\n ', 6);
+      await add('Other', 6, other: categories.last.id);
+      await repository.softDeleteTransaction(await add('Deleted', 7));
+      expect(await repository.listCategoryMemoSuggestions(category), [
+        'Coffee',
+        'Lunch',
+        'Tea',
+        'Bread',
+      ]);
+      expect(await repository.listCategoryMemoSuggestions(category, limit: 2), [
+        'Coffee',
+        'Lunch',
+      ]);
+    },
+  );
+
   test('목록과 검색은 시작일 자정부터 종료일 마지막 순간까지 포함한다', () async {
     final category = (await repository.listCategories()).first;
     final payment = (await repository.listPaymentMethods()).first;
