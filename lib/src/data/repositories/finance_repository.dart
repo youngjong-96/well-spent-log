@@ -112,12 +112,18 @@ class FinanceRepository {
     return rows.map(SpendingCategory.fromMap).toList();
   }
 
-  Future<void> reorderCategories(List<int> orderedIds) async {
+  Future<void> reorderCategories(List<int> orderedIds) =>
+      _reorderActiveItems('categories', orderedIds);
+
+  Future<void> reorderPaymentMethods(List<int> orderedIds) =>
+      _reorderActiveItems('payment_methods', orderedIds);
+
+  Future<void> _reorderActiveItems(String table, List<int> orderedIds) async {
     final ids = List<int>.of(orderedIds);
     final db = await _database.database;
     final changed = await db.transaction((txn) async {
       final rows = await txn.query(
-        'categories',
+        table,
         columns: ['id', 'is_active', 'sort_order'],
         orderBy: 'sort_order, id',
       );
@@ -129,7 +135,7 @@ class FinanceRepository {
         return false;
       }
 
-      // Reuse active slots so restored categories return to their old positions.
+      // Reuse active slots so restored items return to their old positions.
       // Reserve hidden slots first, even if imported data contains ties.
       final reserved = {
         for (final row in rows)
@@ -144,7 +150,7 @@ class FinanceRepository {
         }
         previous = slot;
         await txn.update(
-          'categories',
+          table,
           {'sort_order': slot},
           where: 'id = ?',
           whereArgs: [ids[i]],
@@ -189,12 +195,17 @@ class FinanceRepository {
     final rows = await db.query(
       'payment_methods',
       where: includeInactive ? null : 'is_active = 1',
-      orderBy: 'id',
+      orderBy: 'sort_order, id',
     );
     return rows.map(PaymentMethod.fromMap).toList();
   }
 
-  Future<List<HiddenPaymentMethod>> listHiddenPaymentMethods() async {
+  Future<List<HiddenPaymentMethod>> listHiddenPaymentMethods() =>
+      _hiddenPaymentMethods(byRecency: false);
+
+  Future<List<HiddenPaymentMethod>> _hiddenPaymentMethods({
+    required bool byRecency,
+  }) async {
     final db = await _database.database;
     final rows = await db.rawQuery('''
       SELECT pm.*, (
@@ -203,7 +214,7 @@ class FinanceRepository {
       ) AS transaction_count
       FROM payment_methods pm
       WHERE pm.is_active = 0
-      ORDER BY pm.updated_at DESC, pm.id DESC
+      ORDER BY ${byRecency ? 'pm.updated_at DESC, pm.id DESC' : 'pm.sort_order, pm.id'}
       ''');
     return [
       for (final row in rows)
@@ -218,7 +229,7 @@ class FinanceRepository {
     String name,
   ) async {
     final normalized = normalizeManagedName(name);
-    return (await listHiddenPaymentMethods())
+    return (await _hiddenPaymentMethods(byRecency: true))
         .where((item) => normalizeManagedName(item.method.name) == normalized)
         .firstOrNull;
   }
@@ -827,7 +838,11 @@ class FinanceRepository {
       await _checkActivePaymentMethodName(txn, trimmed, excludingId: id);
       final now = DateTime.now().toIso8601String();
       if (id == null) {
+        final orderRows = await txn.rawQuery(
+          'SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM payment_methods',
+        );
         await txn.insert('payment_methods', {
+          'sort_order': _asInt(orderRows.first['next_order']),
           'name': trimmed,
           'is_active': 1,
           'created_at': now,

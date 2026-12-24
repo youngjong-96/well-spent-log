@@ -20,7 +20,7 @@ void main() {
 
   final today = DateTime(2026, 4, 15);
   final currentMonth = DateTime(2026, 4);
-  const allowanceHeadline = '오늘부터 하루 12,300원 쓸 수 있어요';
+  const allowanceHeadline = '오늘부터 하루 12,300원';
 
   Future<void> pumpAllowance(
     WidgetTester tester, {
@@ -28,6 +28,7 @@ void main() {
     int totalBudget = 400000,
     bool hideFirst = false,
     int spent = 203200,
+    int firstSpent = 0,
     int day = 15,
     ThemeData? theme,
     double textScale = 1,
@@ -40,8 +41,8 @@ void main() {
           BudgetUsage(
             categoryId: id,
             isHidden: hideFirst && id == 1,
-            categoryName: '식비',
-            spentAmount: Money.zero,
+            categoryName: id == 1 ? '식비' : '교통',
+            spentAmount: Money(id == 1 ? firstSpent : 0),
             budgetAmount: Money(totalBudget ~/ 2),
             colorHex: '#84B6E2',
           ),
@@ -72,6 +73,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openComparison(WidgetTester tester) async {
+    await tester.tap(find.text('날짜·예산 비교 보기'));
+    await tester.pumpAndSettle();
+    expect(find.text('날짜·예산 비교 접기'), findsOneWidget);
+  }
+
+  testWidgets('category over budget', (tester) async {
+    await pumpAllowance(
+      tester,
+      month: currentMonth,
+      spent: 212000,
+      firstSpent: 212000,
+    );
+    expect(find.text('106%'), findsOneWidget);
+    expect(find.text('12,000원'), findsOneWidget);
+    expect(find.text('초과'), findsOneWidget);
+  });
   testWidgets('hidden budget stays in the card count and daily allowance', (
     tester,
   ) async {
@@ -83,8 +101,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('숨김'), findsOneWidget);
-    expect(find.text('2개'), findsOneWidget);
-    final details = find.text('내역 보기').first;
+    expect(find.text('2개 · 사용률 · 남은 금액'), findsOneWidget);
+    final details = find.bySemanticsLabel('식비 내역 보기');
+    final first = tester.getTopLeft(details);
+    final second = tester.getTopLeft(find.bySemanticsLabel('교통 내역 보기'));
+    expect(first.dy, lessThan(second.dy));
+    expect(first.dx, second.dx);
+
     await tester.ensureVisible(details);
     await tester.tap(details);
     await tester.pumpAndSettle();
@@ -101,9 +124,41 @@ void main() {
       of: find.text('이번 달 남은 예산'),
       matching: find.byType(Card),
     );
+    void checkCollapsed() {
+      expect(find.text('날짜·예산 비교 보기'), findsOneWidget);
+      for (final label in ['날짜', '예산', '날짜 흐름과 예산 사용이 비슷해요 · 남은 16일']) {
+        expect(find.text(label), findsNothing);
+      }
+      expect(
+        find.descendant(
+          of: hero,
+          matching: find.byType(LinearProgressIndicator),
+        ),
+        findsNothing,
+      );
+    }
+
+    checkCollapsed();
+    await openComparison(tester);
     expect(hero, findsOneWidget);
+    expect(
+      find.descendant(of: hero, matching: find.byType(LinearProgressIndicator)),
+      findsNWidgets(2),
+    );
+    for (final label in [
+      '날짜',
+      '예산',
+      '50% 지남',
+      '50% 사용',
+      '날짜 흐름과 예산 사용이 비슷해요 · 남은 16일',
+    ]) {
+      expect(
+        find.descendant(of: hero, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
     expect(tester.widget<Card>(hero).clipBehavior, Clip.antiAlias);
-    for (final text in [allowanceHeadline, '순항 중', '예산 안에서 잘 지내고 있어요.']) {
+    for (final text in [allowanceHeadline, '순항 중']) {
       expect(
         find.descendant(of: hero, matching: find.text(text)),
         findsOneWidget,
@@ -115,14 +170,18 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('예산 안에서 잘 지내고 있어요.'), findsOneWidget);
+    expect(find.text('예산 안에서 잘 지내고 있어요.'), findsNothing);
     expect(
       find.bySemanticsLabel(
-        '$allowanceHeadline. 남은 예산 196,800원을 남은 16일로 나눈 금액이에요. '
+        '$allowanceHeadline 쓸 수 있어요. 남은 예산 196,800원을 남은 16일로 나눈 금액이에요. '
         '예산 안에서 잘 지내고 있어요. 순항 중.',
       ),
       findsOneWidget,
     );
+    await tester.tap(find.text('날짜·예산 비교 접기'));
+    await tester.pumpAndSettle();
+    checkCollapsed();
+
     semantics.dispose();
   });
 
@@ -131,6 +190,12 @@ void main() {
       tester,
     ) async {
       await pumpAllowance(tester, month: month);
+      await openComparison(tester);
+      expect(find.text(month.month == 3 ? '100% 지남' : '0% 지남'), findsOneWidget);
+      expect(
+        find.text(month.month == 3 ? '지난 달의 예산 50%를 사용했어요' : '아직 시작하지 않은 달이에요'),
+        findsOneWidget,
+      );
       expect(find.textContaining('오늘부터 하루'), findsNothing);
       expect(find.text('예산 안에서 잘 지내고 있어요.'), findsNothing);
     });
@@ -140,6 +205,11 @@ void main() {
     tester,
   ) async {
     await pumpAllowance(tester, month: currentMonth, totalBudget: 0);
+    expect(find.text('이번 달 203,200원 사용'), findsOneWidget);
+    expect(find.text('예산 미설정'), findsNWidgets(3));
+    await openComparison(tester);
+    expect(find.text('예산 없음'), findsOneWidget);
+    expect(find.text('관리에서 예산을 설정하면 날짜와 비교해 드려요'), findsOneWidget);
     expect(find.textContaining('오늘부터 하루'), findsNothing);
     expect(find.textContaining('천천히 가볼까요?'), findsNothing);
   });
@@ -148,16 +218,43 @@ void main() {
     tester,
   ) async {
     await pumpAllowance(tester, month: currentMonth, spent: 412300);
+    await openComparison(tester);
+    expect(find.text('예산을 12,300원 넘었어요 · 남은 16일'), findsOneWidget);
+    expect(find.text('103% 사용'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          )
+          .elementAt(1)
+          .value,
+      1,
+    );
     expect(find.text('예산 초과'), findsOneWidget);
     expect(find.text('남은 16일은 천천히 가볼까요?'), findsOneWidget);
     expect(find.text('이번 달 예산을 12,300원 넘었어요.'), findsOneWidget);
     expect(find.textContaining('오늘부터 하루'), findsNothing);
   });
 
+  for (final (month, spent, message) in [
+    (4, 100000, '날짜보다 예산 25%p 덜 썼어요 · 남은 16일'),
+    (4, 250000, '날짜보다 예산 12%p 더 썼어요 · 남은 16일'),
+    (4, 400000, '예산을 모두 썼어요 · 남은 16일'),
+    (3, 410000, '지난 달 예산을 10,000원 넘었어요'),
+  ]) {
+    testWidgets(message, (tester) async {
+      await pumpAllowance(tester, month: DateTime(2026, month), spent: spent);
+      await openComparison(tester);
+      expect(find.text(message), findsOneWidget);
+    });
+  }
   testWidgets('shows saving pace', (tester) async {
     await pumpAllowance(tester, month: currentMonth, spent: 100000);
     expect(find.text('아끼는 중'), findsOneWidget);
-    expect(find.text('지금 속도라면 예산이 넉넉히 남아요. 잘하고 있어요!'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('지금 속도라면 예산이 넉넉히 남아요')),
+      findsOneWidget,
+    );
   });
 
   for (final (day, spent) in [
@@ -173,9 +270,10 @@ void main() {
       await pumpAllowance(tester, month: currentMonth, day: day, spent: spent);
       expect(find.textContaining('오늘부터 하루'), findsOneWidget);
       expect(
-        find.text(
-          day == 30 ? '오늘은 이번 달 마지막 날이에요. 가볍게 마무리해 봐요.' : '이번 달도 차근차근 시작해 봐요.',
+        find.bySemanticsLabel(
+          RegExp(day == 30 ? '오늘은 이번 달 마지막 날' : '이번 달도 차근차근'),
         ),
+
         findsOneWidget,
       );
       for (final badge in ['아끼는 중', '순항 중', '조금 빨라요', '예산 초과']) {
@@ -215,15 +313,12 @@ void main() {
         theme: theme,
         textScale: 1.5,
       );
-      final headline = find.text('오늘부터 하루 9,375원 쓸 수 있어요');
+      final headline = find.text('오늘부터 하루 9,375원');
       expect(find.text('조금 빨라요'), findsOneWidget);
-      final caution = find.text('이번 달은 지출이 조금 빨라요. 남은 날은 천천히 가볼까요?');
-      expect(headline, findsOneWidget);
-      expect(caution, findsOneWidget);
-      expect(tester.getSize(headline).height, greaterThan(30));
-      expect(tester.getSize(caution).height, greaterThan(30));
+      expect(find.bySemanticsLabel(RegExp('이번 달은 지출이 조금 빨라요')), findsOneWidget);
       expect(
-        tester.widget<Text>(caution).style?.color,
+        tester.widget<Text>(headline).style?.color,
+
         toneFor(BudgetPace.fast, theme.brightness).foreground,
       );
       expect(tester.takeException(), isNull);
@@ -359,22 +454,22 @@ void main() {
 
     expect(find.text('이번 달 남은 예산'), findsOneWidget);
     expect(find.text('65,000원'), findsOneWidget);
-    expect(find.text('사용한 금액'), findsOneWidget);
-    expect(find.text('전체 예산'), findsOneWidget);
-    expect(find.text('35,000원'), findsOneWidget);
-    expect(find.text('100,000원'), findsOneWidget);
+    expect(find.text('사용한 금액'), findsNothing);
+    expect(find.text('전체 예산'), findsNothing);
+    expect(find.text('100,000원 중 35,000원 사용'), findsOneWidget);
+    await openComparison(tester);
     expect(find.text('35% 사용'), findsOneWidget);
-    expect(find.text('이번 달 진행률'), findsOneWidget);
-    expect(find.text('${now.day}일 오늘'), findsOneWidget);
+    await tester.ensureVisible(find.text('식비'));
+
+    expect(find.text('이번 달 진행률'), findsNothing);
+    expect(find.text('카테고리별 예산'), findsOneWidget);
     expect(find.text('이번 달 지출 내역'), findsNothing);
     expect(find.byType(TransactionListTile), findsNothing);
     expect(find.text('30%'), findsOneWidget);
 
+    expect(find.text('70,000원'), findsOneWidget);
+    expect(find.text('남음'), findsOneWidget);
     await tester.tap(find.text('식비'));
-    await tester.pump();
-    expect(find.text('30,000원 / 100,000원'), findsOneWidget);
-
-    await tester.tap(find.text('내역 보기'));
     await tester.pumpAndSettle();
     expect(find.text('장보기'), findsOneWidget);
     expect(find.text('버스'), findsNothing);

@@ -606,8 +606,6 @@ void main() {
       if (screen == 'home') {
         await tester.tap(find.text('식비'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('내역 보기'));
-        await tester.pumpAndSettle();
       }
       await tester.tap(find.byType(PopupMenuButton<String>));
       await tester.pumpAndSettle();
@@ -1078,6 +1076,11 @@ class _FakeSpendingRepository extends FinanceRepository {
 
   @override
   Future<List<HiddenPaymentMethod>> listHiddenPaymentMethods() async => [];
+
+  @override
+  Future<HiddenPaymentMethod?> findHiddenPaymentMethodByName(
+    String name,
+  ) async => null;
 
   @override
   Future<void> savePaymentMethod({int? id, required String name}) async {

@@ -158,6 +158,65 @@ void main() {
     },
   );
 
+  Future<List<int>> methodIds() async => [
+    for (final method in await repository.listPaymentMethods()) method.id,
+  ];
+
+  test(
+    'payment methods reserve hidden slots and ignore stale orders',
+    () async {
+      await repository.savePaymentMethod(name: 'A');
+      await repository.savePaymentMethod(name: 'B');
+      await repository.setPaymentMethodActive(2, false);
+      await repository.reorderPaymentMethods([3, 1]);
+      expect(await methodIds(), [3, 1]);
+      for (final stale in [
+        [1, 2, 3],
+        [1],
+        [1, 1],
+        [1, -1],
+        [1, 2],
+      ]) {
+        await repository.reorderPaymentMethods(stale);
+        expect(await methodIds(), [3, 1]);
+      }
+      await repository.savePaymentMethod(name: 'C');
+      await repository.setPaymentMethodActive(2, true);
+      expect(await methodIds(), [3, 2, 1, 4]);
+    },
+  );
+
+  test('payment method backups preserve order and fall back to id', () async {
+    final dir = await Directory.systemTemp.createTemp('payment_backup_');
+    addTearDown(() => dir.delete(recursive: true));
+    final service = BackupService(
+      database,
+      exportDirectory: dir,
+      fileStore: FakeBackupFileStore(),
+    );
+    await repository.savePaymentMethod(name: 'A');
+    await repository.savePaymentMethod(name: 'B');
+    await repository.reorderPaymentMethods([2, 3, 1]);
+    final bytes = await (await service.createJsonBackup()).readAsBytes();
+    await repository.reorderPaymentMethods([1, 2, 3]);
+    await service.restoreJson(bytes);
+    expect(await methodIds(), [2, 3, 1]);
+    final data = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+    expect(data['schemaVersion'], 2);
+    final rows = data['payment_methods'] as List;
+    for (final row in rows) {
+      row.remove('sort_order');
+    }
+    data['payment_methods'] = rows.reversed.toList();
+    for (final version in [2, 1]) {
+      data['schemaVersion'] = version;
+      await service.restoreJson(utf8.encode(jsonEncode(data)));
+      expect(await methodIds(), [1, 2, 3]);
+      await repository.reorderPaymentMethods([3, 2, 1]);
+      expect(await methodIds(), [3, 2, 1]);
+    }
+  });
+
   Future<void> addTemplate(String name) => repository.addTemplate(
     name: name,
     amount: 1000,

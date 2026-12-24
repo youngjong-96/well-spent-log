@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:well_spent_log/src/app/theme/app_theme.dart';
 import 'package:well_spent_log/src/application/providers.dart';
+import 'package:well_spent_log/src/domain/models/category.dart';
+import 'package:well_spent_log/src/domain/models/payment_method.dart';
 import 'package:well_spent_log/src/domain/models/transaction_record.dart';
 import 'package:well_spent_log/src/features/transactions/transactions_screen.dart';
 import 'package:well_spent_log/src/shared/formatters.dart';
@@ -44,6 +46,27 @@ void checkLabel(WidgetTester tester) {
   );
 }
 
+final filterOptions = [
+  categoriesProvider.overrideWith(
+    (ref) async => [
+      for (final (id, name) in [(1, '식비'), (2, '교통')])
+        SpendingCategory(
+          id: id,
+          name: name,
+          colorHex: '#112233',
+          sortOrder: id,
+          isActive: true,
+        ),
+    ],
+  ),
+  paymentMethodsProvider.overrideWith(
+    (ref) async => const [
+      PaymentMethod(id: 1, name: '현금', isActive: true),
+      PaymentMethod(id: 2, name: '카드', isActive: true),
+    ],
+  ),
+];
+
 void main() {
   test('두 날짜가 모두 올해일 때만 연도를 생략한다', () {
     final end = DateTime(2026, 12, 12);
@@ -60,6 +83,73 @@ void main() {
   });
 
   setUpAll(() => initializeDateFormatting('ko_KR'));
+
+  for (final (filter, total) in [('교통', '3,000'), ('카드', '5,000')]) {
+    testWidgets('전체 기간에서 검색어 없이 $filter 필터로 지난달 내역을 조회한다', (tester) async {
+      final now = DateTime(2026, 12, 12);
+      final controller = TransactionsScreenController();
+      addTearDown(controller.dispose);
+      final rows = [
+        for (final (id, category, payment) in [
+          (1, 2, '현금'),
+          (2, 2, '카드'),
+          (3, 1, '카드'),
+          (4, 1, '현금'),
+        ])
+          TransactionRecord(
+            id: id,
+            type: RecordType.expense,
+            occurredAt: id == 4 ? now : DateTime(2026, 11, id),
+            amount: id * 1000,
+            memo: '내역 $id',
+            categoryId: category,
+            categoryName: category == 2 ? '교통' : '식비',
+            paymentMethodName: payment,
+          ),
+      ];
+      final queries = <String>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...filterOptions,
+            monthTransactionsProvider.overrideWith(
+              (ref, m) async => [rows.last],
+            ),
+            allPeriodTransactionSearchProvider.overrideWith((ref, q) async {
+              queries.add(q);
+              return rows.where((row) => row.memo.contains(q)).toList();
+            }),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: TransactionsScreen(controller: controller, now: () => now),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await open(tester);
+      expect(find.text(filter), findsNothing);
+      await select(tester, '전체 기간');
+      for (final label in ['교통', '카드']) {
+        expect(find.widgetWithText(ChoiceChip, label), findsOneWidget);
+      }
+      await select(tester, '금액 높은 순');
+      await apply(tester);
+      expect(find.text('검색어를 입력하거나 카테고리·결제수단을 선택해 주세요'), findsOneWidget);
+      expect(queries, isEmpty);
+      await open(tester);
+      await select(tester, filter);
+      await apply(tester);
+      expect(queries, ['']);
+      expect(find.text('전체 기간 · 검색 결과 2건 · 지출 $total원'), findsOneWidget);
+      expect(find.text('내역 2'), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField), '내역 2');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('전체 기간 · 검색 결과 1건 · 지출 2,000원'), findsOneWidget);
+    });
+  }
 
   testWidgets('내역 탭은 목록과 달력을 전환하고 필터와 네 가지 정렬을 제공한다', (tester) async {
     tester.view.physicalSize = const Size(430, 1800);
@@ -176,6 +266,7 @@ void main() {
           rangeTransactionsProvider.overrideWith(
             (ref, range) async => rows(now),
           ),
+          ...filterOptions,
           allPeriodTransactionSearchProvider.overrideWith(
             (ref, q) async => rows(now),
           ),
@@ -279,6 +370,7 @@ void main() {
       ProviderScope(
         overrides: [
           monthTransactionsProvider.overrideWith((ref, m) async => rows),
+          ...filterOptions,
           allPeriodTransactionSearchProvider.overrideWith(
             (ref, q) async => rows,
           ),
@@ -438,6 +530,7 @@ void main() {
                   monthly.first,
                 ].where((r) => r.memo.contains(request.query)).toList();
               }),
+              ...filterOptions,
               allPeriodTransactionSearchProvider.overrideWith((
                 ref,
                 query,
@@ -545,7 +638,7 @@ void main() {
         await choose(tester, '월별', '전체 기간');
         await search('');
         expect(find.text('전체 기간'), findsOneWidget);
-        expect(find.text('검색어를 입력해 주세요'), findsOneWidget);
+        expect(find.text('검색어를 입력하거나 카테고리·결제수단을 선택해 주세요'), findsOneWidget);
         await choose(tester, '전체 기간', '직접 지정');
         expect(find.text('전체 기간'), findsOneWidget);
         expect(
