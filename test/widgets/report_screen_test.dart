@@ -27,7 +27,11 @@ void main() {
     }
   });
 
-  Future<void> pumpAnnual(WidgetTester tester, List<int> totals) async {
+  Future<void> pumpAnnual(
+    WidgetTester tester,
+    List<int> totals, {
+    bool populated = false,
+  }) async {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -52,13 +56,31 @@ void main() {
             (ref, year) async => AnnualSummary(
               year: year,
               monthlyTotals: totals,
-              categoryTotals: const [],
-              categoryTrends: const [],
+              categoryTotals: populated
+                  ? const [
+                      NamedAmount(name: '생활', amount: 1000),
+                      NamedAmount(name: '식비', amount: 3000),
+                    ]
+                  : const [],
+              categoryTrends: populated
+                  ? [
+                      CategoryAnnualTrend(
+                        name: '생활',
+                        colorHex: '#84B6E2',
+                        monthlyAmounts: List.filled(12, 0)..[1] = 1000,
+                      ),
+                      CategoryAnnualTrend(
+                        name: '식비',
+                        colorHex: '#294761',
+                        monthlyAmounts: List.filled(12, 0)..[0] = 3000,
+                      ),
+                    ]
+                  : const [],
             ),
           ),
         ],
         child: MaterialApp(
-          theme: AppTheme.light,
+          theme: populated ? AppTheme.dark : AppTheme.light,
           home: Scaffold(body: ReportScreen(now: DateTime(2026, 6, 10))),
         ),
       ),
@@ -75,20 +97,65 @@ void main() {
         ..[0] = -1000
         ..[4] = 121005,
     );
-    expect(find.text('연간 총지출'), findsOneWidget);
+    expect(find.text('2026년 총지출'), findsOneWidget);
     expect(find.text('120,005원'), findsOneWidget);
     expect(find.text('월평균 (6개월)'), findsOneWidget);
     expect(find.text('20,001원'), findsOneWidget);
-    expect(find.text('가장 많이 쓴 달'), findsOneWidget);
-    expect(find.text('5월 · 121,005원'), findsOneWidget);
+
+    expect(find.text('가장 많이 쓴 달 · 5월 121,005원'), findsOneWidget);
     await tester.tap(find.byTooltip('이전 기간'));
     await tester.pumpAndSettle();
     expect(find.text('120,005원'), findsOneWidget);
     expect(find.text('월평균 (12개월)'), findsOneWidget);
     expect(find.text('10,000원'), findsOneWidget);
-    expect(find.text('5월 · 121,005원'), findsOneWidget);
+    expect(find.text('가장 많이 쓴 달 · 5월 121,005원'), findsOneWidget);
   });
 
+  testWidgets(
+    'annual breakdown, selectable category chart and table navigation at 360dp',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 2600);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await pumpAnnual(
+        tester,
+        List.filled(12, 0)
+          ..[0] = 3000
+          ..[1] = 1000,
+        populated: true,
+      );
+      expect(find.text('가장 큰 비중 · 식비 75%'), findsOneWidget);
+      expect(find.byKey(const ValueKey('report-donut')), findsOneWidget);
+      expect(
+        tester
+            .widgetList<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .map((w) => w.value),
+        [.75, .25],
+      );
+      final chips = find.byType(ChoiceChip);
+      expect(tester.widget<ChoiceChip>(chips.first).selected, isTrue);
+      final first = find.byKey(const ValueKey('report-bar-0'));
+      expect(first, findsNWidgets(2));
+      expect(tester.getSize(first.last).height, greaterThan(100));
+      await tester.tap(chips.last);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(chips.last).selected, isTrue);
+      expect(tester.getSize(first.last).height, lessThan(5));
+      await tester.tap(find.text('표'));
+      await tester.pumpAndSettle();
+      expect(first, findsOneWidget);
+      await tester.tap(find.text('9월').first);
+      await tester.pumpAndSettle();
+      expect(find.text('2026년 9월'), findsOneWidget);
+      expect(find.text('일별 흐름'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('최고 지출이 같은 달을 요약한다', (tester) async {
     await pumpAnnual(
       tester,
@@ -96,29 +163,26 @@ void main() {
         ..[2] = 5000
         ..[4] = 5000,
     );
-    expect(find.text('3월 외 1개 · 5,000원'), findsOneWidget);
+    expect(find.text('가장 많이 쓴 달 · 3월 외 1개 5,000원'), findsOneWidget);
   });
 
   testWidgets('지출이 없는 해에도 선택한 달의 월간 보고서를 연다', (tester) async {
     await pumpAnnual(tester, List.filled(12, 0));
-    expect(find.text('없음'), findsOneWidget);
+    expect(find.byKey(const ValueKey('report-donut')), findsNothing);
     await tester.tap(find.byTooltip('이전 기간'));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('11월'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
+    final slot = find.byKey(const ValueKey('report-slot-10'));
+    await tester.ensureVisible(slot);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('11월'));
+    await tester.tap(slot);
     await tester.pumpAndSettle();
     expect(find.text('2025년 11월'), findsOneWidget);
-    expect(find.text('일별 지출 추이'), findsOneWidget);
-    expect(find.text('연간 총지출'), findsNothing);
+    expect(find.text('일별 흐름'), findsOneWidget);
+    expect(find.text('2026년 총지출'), findsNothing);
   });
 
   testWidgets('월간 보고서는 같은 이름의 카테고리를 각각 표시하고 차트로 전환한다', (tester) async {
-    tester.view.physicalSize = const Size(430, 3000);
+    tester.view.physicalSize = const Size(360, 3000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -147,6 +211,8 @@ void main() {
       paymentMethodId: 1,
       paymentMethodName: '현금',
     );
+    (DateTime, int, String)? category;
+    String? payment;
     final report = ReportSummary(
       totalExpense: 30000,
       comparisonExpense: 30000,
@@ -162,7 +228,10 @@ void main() {
         DailyAmount(date: firstExpense.occurredAt, amount: 10000),
         DailyAmount(date: largestExpense.occurredAt, amount: 20000),
       ],
-      paymentMethodAmounts: const [NamedAmount(name: '현금', amount: 30000)],
+      paymentMethodAmounts: const [
+        NamedAmount(name: '현금', amount: 18000),
+        NamedAmount(name: '카드', amount: 12000),
+      ],
       transactions: [firstExpense, largestExpense],
     );
 
@@ -173,38 +242,65 @@ void main() {
         ],
         child: MaterialApp(
           theme: AppTheme.light,
-          home: const Scaffold(body: ReportScreen()),
+          home: Scaffold(
+            body: ReportScreen(
+              now: now,
+              onOpenCategoryTransactions: (m, id, name) =>
+                  category = (m, id, name),
+              onOpenPaymentMethodTransactions: (m, name) => payment = name,
+            ),
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('지난달 같은 기간 대비'), findsOneWidget);
-    expect(find.text('지난달 1일~28일과 비교해요'), findsOneWidget);
-    expect(find.text('50% 증가'), findsOneWidget);
-    expect(find.text('하루 평균 지출'), findsOneWidget);
-    expect(find.text('가장 큰 지출'), findsOneWidget);
-    expect(find.text('병원'), findsWidgets);
-    expect(find.text('식비'), findsNWidgets(2));
-
+    expect(find.text('${now.month}월 총지출'), findsOneWidget);
+    expect(find.text('남은 예산'), findsOneWidget);
+    expect(find.text('70,000원'), findsOneWidget);
+    expect(find.text('지난달 같은 기간보다 50% 증가'), findsOneWidget);
+    expect(find.text('하루 평균 ${formatWon(30000 ~/ now.day)}'), findsOneWidget);
+    expect(find.text('최대 20,000원 · 병원'), findsOneWidget);
+    expect(find.byKey(const ValueKey('report-donut')), findsOneWidget);
+    final bars = find.byType(LinearProgressIndicator);
+    expect(
+      tester.widgetList<LinearProgressIndicator>(bars).map((w) => w.value),
+      [2 / 3, 1 / 3],
+    );
+    await tester.tap(bars.first);
+    expect(category, (month, 2, '식비'));
+    await tester.tap(bars.last);
+    expect(category, (month, 1, '식비'));
+    final stack = find.byKey(const ValueKey('payment-stack'));
+    final segments = find.descendant(
+      of: stack,
+      matching: find.byType(ColoredBox),
+    );
+    expect(segments, findsNWidgets(2));
+    expect(
+      tester.getSize(segments.first).width,
+      closeTo(tester.getSize(stack).width * .6, .01),
+    );
+    await tester.tap(find.text('현금'));
+    expect(payment, '현금');
     final tooltipMessage = '${now.month}/1 · ${formatWon(10000)}';
     final barTooltip = find.byWidgetPredicate(
       (widget) => widget is Tooltip && widget.message == tooltipMessage,
     );
     expect(find.text('지출 상세'), findsNothing);
     expect(find.text(formatWon(10000)), findsWidgets);
-    expect(barTooltip, findsNothing);
-
-    await tester.tap(find.text('차트 보기').first);
-    await tester.pumpAndSettle();
     expect(barTooltip, findsOneWidget);
     await tester.tap(barTooltip);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text(tooltipMessage), findsOneWidget);
 
-    await tester.tap(find.text('표로 보기').first);
+    await tester.tap(find.text('표').first);
     await tester.pumpAndSettle();
-    expect(find.text(formatWon(10000)), findsWidgets);
+    expect(barTooltip, findsNothing);
+    expect(find.text(formatWon(10000)), findsNWidgets(2));
+    await tester.tap(find.text('차트'));
+    await tester.pumpAndSettle();
+    expect(barTooltip, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -323,13 +419,19 @@ void main() {
       await tester.pumpAndSettle();
 
       void verifyTicks(List<String> labels) {
-        final ticks = find.byWidgetPredicate(
-          (widget) =>
-              widget is Text &&
-              widget.key is ValueKey<String> &&
-              (widget.key! as ValueKey<String>).value.startsWith(
-                'report-date-tick-',
-              ),
+        Finder inChart(Finder finder) => find.descendant(
+          of: find.byKey(const ValueKey('period-chart')),
+          matching: finder,
+        );
+        final ticks = inChart(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Text &&
+                widget.key is ValueKey<String> &&
+                (widget.key! as ValueKey<String>).value.startsWith(
+                  'report-date-tick-',
+                ),
+          ),
         );
         final elements = ticks.evaluate().toList();
         expect(elements.length, greaterThanOrEqualTo(3));
@@ -360,8 +462,8 @@ void main() {
           final bounds = tester.getRect(find.byWidget(text));
           expect(bounds.left, greaterThanOrEqualTo(0));
           expect(bounds.right, lessThanOrEqualTo(width));
-          final bar = find.byKey(
-            ValueKey('report-bar-${expectedIndices[position]}'),
+          final bar = inChart(
+            find.byKey(ValueKey('report-bar-${expectedIndices[position]}')),
           );
           expect(bounds.center.dx, closeTo(tester.getCenter(bar).dx, 0.01));
           if (previous != null) {
@@ -395,21 +497,12 @@ void main() {
           await tester.pumpAndSettle();
           month = DateTime(month.year, month.month + delta);
         }
-        await tester.tap(find.text('차트 보기').first);
-        await tester.pumpAndSettle();
         verifyTicks([
           for (var day = 1; day <= entry.key; day++) '${month.month}/$day',
         ]);
       }
       final monthLabels = List.generate(12, (index) => '${index + 1}월');
       await tester.tap(find.text('연간'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('차트 보기').first);
-      await tester.pumpAndSettle();
-      verifyTicks(monthLabels);
-      await tester.tap(find.text('표로 보기').first);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('차트 보기').last);
       await tester.pumpAndSettle();
       verifyTicks(monthLabels);
       await tester.tap(find.byTooltip('연도 선택'));
@@ -462,11 +555,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('이전 기간'));
     await tester.pumpAndSettle();
-    expect(find.text('전월 대비'), findsOneWidget);
-    expect(find.text('지난달 같은 기간 대비'), findsNothing);
-    expect(find.text('200% 증가'), findsOneWidget);
-    await tester.tap(find.text('차트 보기'));
-    await tester.pumpAndSettle();
+    expect(find.text('지난달보다 200% 증가'), findsOneWidget);
     final positive = tester.getRect(find.byKey(const ValueKey('report-bar-0')));
     final negative = tester.getRect(find.byKey(const ValueKey('report-bar-1')));
     expect(negative.top, closeTo(positive.bottom, 0.01));

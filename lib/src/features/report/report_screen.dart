@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,6 +8,10 @@ import '../../domain/models/report_summary.dart';
 import '../../domain/models/transaction_record.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/month_picker_sheet.dart';
+
+import '../../shared/widgets/category_icon_badge.dart';
+
+part 'report_breakdown.dart';
 
 enum _ReportMode { month, year }
 
@@ -204,102 +207,71 @@ class _MonthlyReport extends ConsumerWidget {
           for (final date in dates) '${date.month}/${date.day}',
         ];
         final categoryTotals = <int?, int>{};
-        final categoryNames = <int?, String>{};
+        final records = <int?, TransactionRecord>{};
         for (final record in data.transactions) {
-          final categoryId = record.categoryId;
-          categoryNames[categoryId] = categoryId == null
-              ? '미분류'
-              : record.categoryName ?? '미분류';
-          final amount = record.type == RecordType.refund
-              ? -record.amount
-              : record.amount;
-          categoryTotals.update(
-            categoryId,
-            (current) => current + amount,
-            ifAbsent: () => amount,
-          );
+          final id = record.categoryId;
+          records[id] = record;
+          categoryTotals[id] = (categoryTotals[id] ?? 0) - record.signedAmount;
         }
-        final categoryEntries = categoryTotals.entries.toList()
-          ..sort((a, b) => b.value.compareTo(a.value));
-        final categoryAmounts = [
-          for (final entry in categoryEntries) entry.value,
-        ];
-        final categoryLabels = [
-          for (final entry in categoryEntries) categoryNames[entry.key]!,
-        ];
-        final paymentValues = [
-          for (final item in data.paymentMethodAmounts) item.amount,
-        ];
-        final paymentLabels = [
-          for (final item in data.paymentMethodAmounts) item.name,
-        ];
-        return SliverList.list(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Text(
-                '예산기간 ${formatShortDate(data.period.startDate)}'
-                ' - ${formatShortDate(data.period.endDate)}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: _SummaryBand(data: data),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
-              child: _InsightCards(now: now, data: data, month: month),
-            ),
-            const _ReportSectionTitle(title: '일별 지출 추이'),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-              child: _TableChartView(
-                values: dailyValues,
-                labels: dailyLabels,
-                color: Theme.of(context).colorScheme.primary,
-                semanticsLabel: '일별 지출 추이',
-                dateAxis: true,
-              ),
-            ),
-            const _ReportSectionTitle(title: '카테고리별 지출'),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-              child: _TableChartView(
-                values: categoryAmounts,
-                labels: categoryLabels,
-                color: Theme.of(context).colorScheme.secondary,
-                semanticsLabel: '카테고리별 지출',
-                rowAction: (index) {
-                  final id = categoryEntries[index].key;
-                  final open = onOpenCategoryTransactions;
-                  if (id == null || open == null) return null;
-                  return () => open(month, id, categoryLabels[index]);
-                },
-              ),
-            ),
-            const _ReportSectionTitle(title: '결제수단별 지출'),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
-              child: _TableChartView(
-                values: paymentValues,
-                labels: paymentLabels,
-                color: Theme.of(context).colorScheme.primary,
-                semanticsLabel: '결제수단별 지출',
-                rowAction: (index) {
-                  final item = data.paymentMethodAmounts[index];
-                  final open = onOpenPaymentMethodTransactions;
-                  if (item.isUnassigned || open == null) return null;
-                  return () => open(month, item.name);
-                },
-              ),
-            ),
-          ],
-        );
+        final categories = <NamedAmount, int?>{
+          for (final e in categoryTotals.entries)
+            NamedAmount(
+              name: e.key == null
+                  ? '미분류'
+                  : records[e.key]!.categoryName ?? '미분류',
+              amount: e.value,
+              colorHex: records[e.key]!.categoryColorHex,
+            ): e.key,
+        };
+        return _reportList([
+          _MonthlySummary(now: now, data: data, month: month),
+          _Breakdown(
+            items: categories.keys.toList(),
+            total: data.totalExpense,
+            action: (item) {
+              final id = categories[item];
+              final open = onOpenCategoryTransactions;
+              return id == null || open == null
+                  ? null
+                  : () => open(month, id, item.name);
+            },
+          ),
+          _TableChartView(
+            key: ValueKey(month),
+            values: dailyValues,
+            labels: dailyLabels,
+            color: Theme.of(context).colorScheme.primary,
+            semanticsLabel: '일별 흐름',
+          ),
+          _Breakdown(
+            items: data.paymentMethodAmounts,
+            total: data.totalExpense,
+            payments: true,
+            action: (item) {
+              final open = onOpenPaymentMethodTransactions;
+              return item.isUnassigned || open == null
+                  ? null
+                  : () => open(month, item.name);
+            },
+          ),
+        ]);
       },
     );
   }
 }
+
+Widget _reportList(List<Widget> children) => SliverPadding(
+  padding: const EdgeInsets.fromLTRB(16, 12, 16, 120),
+  sliver: SliverList.list(
+    children: [
+      for (final child in children)
+        Padding(padding: const EdgeInsets.only(bottom: 24), child: child),
+    ],
+  ),
+);
+
+List<String> get _months => List.generate(12, (i) => '${i + 1}월');
+int _sum(List<int> values) => values.fold(0, (a, b) => a + b);
 
 class _AnnualReport extends ConsumerWidget {
   const _AnnualReport({
@@ -328,180 +300,188 @@ class _AnnualReport extends ConsumerWidget {
           ),
         ),
       ),
-      data: (data) => SliverList.list(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-            child: _AnnualSummaryBand(data: data, now: now),
-          ),
-          const _ReportSectionTitle(title: '월별 지출 추이'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-            child: _TableChartView(
-              values: data.monthlyTotals,
-              labels: List.generate(12, (index) => '${index + 1}월'),
-              color: Theme.of(context).colorScheme.secondary,
-              semanticsLabel: '$year년 월별 지출 추이',
-              rowAction: (index) => () {
-                Scrollable.of(context).position.jumpTo(0);
-                onMonthSelected(DateTime(year, index + 1));
-              },
-              dateAxis: true,
-            ),
-          ),
-          const _ReportSectionTitle(title: '카테고리별 연간 지출'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-            child: _TableChartView(
-              values: [for (final item in data.categoryTotals) item.amount],
-              labels: [for (final item in data.categoryTotals) item.name],
-              color: Theme.of(context).colorScheme.primary,
-              semanticsLabel: '$year년 카테고리별 지출',
-            ),
-          ),
-          const _ReportSectionTitle(title: '카테고리별 월 추이'),
-          if (data.categoryTrends.isEmpty)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 120),
-              child: Text('표시할 지출이 없어요.'),
-            )
-          else
-            for (var index = 0; index < data.categoryTrends.length; index++)
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  12,
-                  16,
-                  index == data.categoryTrends.length - 1 ? 120 : 24,
+      data: (data) {
+        final total = _sum(data.monthlyTotals);
+        final categories = [...data.categoryTotals]..sort(_descending);
+        final peak = data.monthlyTotals.reduce(math.max);
+        final ties = data.monthlyTotals.where((v) => v == peak).length;
+        final suffix = ties > 1 ? ' 외 ${ties - 1}개' : '';
+        final months = year == now.year ? now.month : 12;
+        final trends = [...data.categoryTrends]
+          ..sort(
+            (a, b) => _sum(b.monthlyAmounts).compareTo(_sum(a.monthlyAmounts)),
+          );
+        void openMonth(int index) {
+          Scrollable.of(context).position.jumpTo(0);
+          onMonthSelected(DateTime(year, index + 1));
+        }
+
+        return _reportList([
+          _Summary(
+            title: '$year년 총지출',
+            total: total,
+            label: '월평균 ($months개월)',
+            value: formatWon((total / months).round()),
+            chips: [
+              if (total > 0)
+                _Tag(
+                  '가장 많이 쓴 달 · ${data.monthlyTotals.indexOf(peak) + 1}월$suffix ${formatWon(peak)}',
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      data.categoryTrends[index].name,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    _TableChartView(
-                      values: data.categoryTrends[index].monthlyAmounts,
-                      labels: List.generate(12, (month) => '${month + 1}월'),
-                      color: visibleForeground(
-                        colorFromHex(data.categoryTrends[index].colorHex),
-                        Theme.of(context).scaffoldBackgroundColor,
-                        Theme.of(context).colorScheme.primary,
-                      ),
-                      semanticsLabel:
-                          '$year년 ${data.categoryTrends[index].name} 월별 지출',
-                      dateAxis: true,
-                    ),
-                  ],
+              if (total > 0 &&
+                  categories.isNotEmpty &&
+                  categories.first.amount > 0)
+                _Tag(
+                  '가장 큰 비중 · ${categories.first.name} ${_percent(categories.first.amount, _base(categories, total))}',
                 ),
-              ),
-        ],
+            ],
+          ),
+          _Breakdown(items: categories, total: total, annual: true),
+          _TableChartView(
+            key: ValueKey(year),
+            values: data.monthlyTotals,
+            labels: _months,
+            color: const Color(0xff91bce9),
+            highlight: year == now.year ? now.month - 1 : null,
+            semanticsLabel: '월별 흐름',
+            onMonth: openMonth,
+          ),
+          _CategoryTrend(
+            key: ValueKey(year),
+            trends: trends,
+            onMonth: openMonth,
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+class _ReportCard extends StatelessWidget {
+  const _ReportCard(this.child);
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Material(
+      color: c.brightness == Brightness.light
+          ? Colors.white
+          : c.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: c.outlineVariant.withValues(alpha: 0.65)),
+      ),
+      child: Padding(padding: const EdgeInsets.all(14), child: child),
+    );
+  }
+}
+
+class _Tag extends StatelessWidget {
+  const _Tag(this.text, {this.color});
+  final String text;
+  final Color? color;
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color?.withValues(alpha: .11) ?? c.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Text(
+        text,
+        style: Theme.of(
+          context,
+        ).textTheme.labelMedium?.copyWith(color: color ?? c.onSurfaceVariant),
       ),
     );
   }
 }
 
-class _AnnualSummaryBand extends StatelessWidget {
-  const _AnnualSummaryBand({required this.data, required this.now});
-
-  final AnnualSummary data;
-  final DateTime now;
-
+class _Summary extends StatelessWidget {
+  const _Summary({
+    required this.title,
+    required this.total,
+    required this.label,
+    required this.value,
+    required this.chips,
+    this.range,
+    this.exceeded = false,
+  });
+  final String title, label, value;
+  final String? range;
+  final int total;
+  final bool exceeded;
+  final List<Widget> chips;
   @override
   Widget build(BuildContext context) {
-    final totals = data.monthlyTotals;
-    final total = totals.reduce((a, b) => a + b);
-    final months = data.year == now.year ? now.month : 12;
-    final peak = totals.reduce(math.max);
-    final ties = totals.where((amount) => amount == peak).length;
-    final suffix = ties > 1 ? ' 외 ${ties - 1}개' : '';
-    final color = Theme.of(context).colorScheme.onSurface;
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    return _ReportCard(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
               Expanded(
-                child: _Metric(
-                  label: '연간 총지출',
-                  value: formatWon(total),
-                  color: color,
+                flex: 6,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: muted),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        formatWon(total),
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               Expanded(
-                child: _Metric(
-                  label: '월평균 ($months개월)',
-                  value: formatWon((total / months).round()),
-                  color: color,
+                flex: 4,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(label, style: muted, textAlign: TextAlign.end),
+                    if (value.isNotEmpty)
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          value,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: exceeded
+                                ? theme.colorScheme.error
+                                : theme.colorScheme.primary,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          _Metric(
-            label: '가장 많이 쓴 달',
-            value: peak <= 0
-                ? '없음'
-                : '${totals.indexOf(peak) + 1}월$suffix · ${formatWon(peak)}',
-            color: color,
-          ),
+          if (range != null) Text(range!, style: muted),
+          if (chips.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Wrap(spacing: 8, runSpacing: 6, children: chips),
+          ],
         ],
       ),
     );
   }
 }
 
-class _SummaryBand extends StatelessWidget {
-  const _SummaryBand({required this.data});
-
-  final ReportSummary data;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Wrap(
-        runSpacing: 16,
-        children: [
-          SizedBox(
-            width: MediaQuery.sizeOf(context).width / 2 - 40,
-            child: _Metric(
-              label: '총지출',
-              value: formatWon(data.totalExpense),
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
-          ),
-          SizedBox(
-            width: MediaQuery.sizeOf(context).width - 64,
-            child: _Metric(
-              label: '남은 예산',
-              value: formatWon(data.remainingBudget),
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InsightCards extends StatelessWidget {
+class _MonthlySummary extends StatelessWidget {
   final DateTime now;
-  const _InsightCards({
+  const _MonthlySummary({
     required this.now,
     required this.data,
     required this.month,
@@ -519,10 +499,6 @@ class _InsightCards extends StatelessWidget {
     final noPreviousExpense = previousEndDay == null
         ? '전월 지출 없음'
         : '지난달 같은 기간 지출 없음';
-    final comparison = previous == 0
-        ? (comparedExpense == 0 ? '변화 없음' : noPreviousExpense)
-        : '${((difference.abs() / previous.abs()) * 100).round()}% '
-              '${difference >= 0 ? '증가' : '감소'}';
     final selectedMonth = DateTime(month.year, month.month);
     final currentMonth = DateTime(now.year, now.month);
     final elapsedDays = selectedMonth.isAfter(currentMonth)
@@ -531,156 +507,147 @@ class _InsightCards extends StatelessWidget {
         ? now.day
         : data.period.endDate.day;
     final average = elapsedDays == 0 ? 0 : data.totalExpense ~/ elapsedDays;
-    final expenses =
-        data.transactions
-            .where((record) => record.type == RecordType.expense)
-            .toList()
-          ..sort((a, b) => b.amount.compareTo(a.amount));
-    final largest = expenses.firstOrNull;
-
-    return Column(
-      children: [
-        _InsightCard(
-          icon: Icons.compare_arrows,
-          label: previousEndDay == null ? '전월 대비' : '지난달 같은 기간 대비',
-          value: comparedExpense == null ? '아직 시작하지 않은 달이에요' : comparison,
-          description: comparedExpense == null
-              ? null
-              : formatWon(difference, signed: true),
-          caption: previousEndDay == null
-              ? null
-              : '지난달 1일~$previousEndDay일과 비교해요',
-        ),
-        const SizedBox(height: 8),
-        _InsightCard(
-          icon: Icons.calendar_view_day_outlined,
-          label: '하루 평균 지출',
-          value: formatWon(average),
-          description: elapsedDays == 0 ? '아직 시작하지 않은 달' : '$elapsedDays일 기준',
-        ),
-        const SizedBox(height: 8),
-        _InsightCard(
-          icon: Icons.arrow_upward,
-          label: '가장 큰 지출',
-          value: largest == null ? '지출 없음' : formatWon(largest.amount),
-          description: largest == null
-              ? '기록을 추가하면 표시돼요'
-              : (largest.memo.isEmpty
-                    ? largest.categoryName ?? '지출'
-                    : largest.memo),
-        ),
+    TransactionRecord? largest;
+    for (final r in data.transactions) {
+      if (r.type == RecordType.expense &&
+          (largest == null || r.amount > largest.amount)) {
+        largest = r;
+      }
+    }
+    final memo = largest?.memo.trim() ?? '';
+    final remaining = data.remainingBudget;
+    final budget = remaining + data.totalExpense > 0;
+    final c = Theme.of(context).colorScheme;
+    final prefix = previousEndDay == null ? '지난달보다' : '지난달 같은 기간보다';
+    return _Summary(
+      title: '${month.month}월 총지출',
+      total: data.totalExpense,
+      range:
+          '예산기간 ${formatShortDate(data.period.startDate)} – ${formatShortDate(data.period.endDate)}',
+      label: !budget
+          ? '예산 미설정'
+          : remaining < 0
+          ? '예산 초과'
+          : '남은 예산',
+      value: budget ? formatWon(remaining.abs()) : '',
+      exceeded: remaining < 0,
+      chips: [
+        if (comparedExpense != null)
+          if (difference == 0)
+            const _Tag('지난달과 동일')
+          else if (previous == 0)
+            _Tag(noPreviousExpense)
+          else
+            _Tag(
+              '$prefix ${(difference.abs() * 100 / previous.abs()).round()}% ${difference > 0 ? '증가' : '감소'}',
+              color: difference > 0
+                  ? c.error
+                  : c.brightness == Brightness.light
+                  ? Colors.teal.shade800
+                  : Colors.tealAccent.shade100,
+            ),
+        if (elapsedDays > 0)
+          _Tag('하루 평균 ${formatWon(average)}')
+        else
+          const _Tag('아직 시작하지 않은 달이에요'),
+        if (largest != null)
+          _Tag(
+            '최대 ${formatWon(largest.amount)}${memo.isEmpty ? '' : ' · $memo'}',
+          ),
       ],
     );
   }
 }
 
-class _InsightCard extends StatelessWidget {
-  const _InsightCard({
-    required this.icon,
-    required this.label,
-    required this.value,
-    required this.description,
-    this.caption,
+class _CategoryTrend extends StatefulWidget {
+  const _CategoryTrend({
+    super.key,
+    required this.trends,
+    required this.onMonth,
   });
+  final List<CategoryAnnualTrend> trends;
+  final ValueChanged<int> onMonth;
+  @override
+  State<_CategoryTrend> createState() => _CategoryTrendState();
+}
 
-  final IconData icon;
-  final String label;
-  final String value;
-  final String? description;
-  final String? caption;
-
+class _CategoryTrendState extends State<_CategoryTrend> {
+  int selected = 0;
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: Theme.of(context).colorScheme.secondary),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: Theme.of(context).textTheme.bodySmall),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+    final trends = widget.trends;
+    final current = trends.elementAtOrNull(selected) ?? trends.firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const _Heading('카테고리별 월 추이'),
+        _ReportCard(
+          current == null
+              ? const Text('표시할 지출이 없어요.')
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final (i, t) in trends.indexed)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                showCheckmark: false,
+                                label: Text(t.name),
+                                selected: current == t,
+                                onSelected: (_) => setState(() => selected = i),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: _BarChart(
+                        key: ValueKey(selected),
+                        values: current.monthlyAmounts,
+                        labels: _months,
+                        color: colorFromHex(current.colorHex),
+                        semanticsLabel: '${current.name} 월별 지출',
+                        onMonth: widget.onMonth,
+                      ),
+                    ),
+                  ],
                 ),
-                if (caption case final text?)
-                  Text(text, style: Theme.of(context).textTheme.bodySmall),
-              ],
-            ),
-          ),
-          if (description case final text?) ...[
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                text,
-                textAlign: TextAlign.end,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _Metric extends StatelessWidget {
-  const _Metric({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: Theme.of(context).textTheme.bodySmall),
-        const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            value,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
         ),
       ],
     );
   }
 }
 
-class _ReportSectionTitle extends StatelessWidget {
-  const _ReportSectionTitle({required this.title});
-
+class _Heading extends StatelessWidget {
+  const _Heading(this.title, {this.trailing});
   final String title;
-
+  final Widget? trailing;
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Text(title, style: Theme.of(context).textTheme.titleMedium),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+          ),
+        ),
+        if (trailing != null)
+          Flexible(
+            child: Align(alignment: Alignment.centerRight, child: trailing),
+          ),
+      ],
+    ),
+  );
 }
 
 class _TableChartView extends StatefulWidget {
@@ -689,73 +656,57 @@ class _TableChartView extends StatefulWidget {
     required this.labels,
     required this.color,
     required this.semanticsLabel,
-    this.dateAxis = false,
-    this.rowAction,
+    super.key,
+    this.highlight,
+    this.onMonth,
   });
 
   final List<int> values;
   final List<String> labels;
   final Color color;
   final String semanticsLabel;
-  final bool dateAxis;
-  final VoidCallback? Function(int index)? rowAction;
+  final int? highlight;
+  final ValueChanged<int>? onMonth;
 
   @override
   State<_TableChartView> createState() => _TableChartViewState();
 }
 
 class _TableChartViewState extends State<_TableChartView> {
-  bool _showChart = false;
-
+  bool _showChart = true;
   @override
-  void didUpdateWidget(covariant _TableChartView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.semanticsLabel != widget.semanticsLabel ||
-        !listEquals(oldWidget.values, widget.values) ||
-        !listEquals(oldWidget.labels, widget.labels)) {
-      _showChart = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.values.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 16),
-        child: Text('표시할 지출이 없어요.'),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => setState(() => _showChart = !_showChart),
-            icon: Icon(
-              _showChart ? Icons.table_rows_outlined : Icons.bar_chart,
-            ),
-            label: Text(_showChart ? '표로 보기' : '차트 보기'),
-          ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _Heading(
+        widget.semanticsLabel,
+        trailing: FilledButton.tonal(
+          onPressed: () => setState(() => _showChart = !_showChart),
+          child: Text(_showChart ? '표' : '차트'),
         ),
-        const SizedBox(height: 4),
-        if (_showChart)
-          _BarChart(
-            values: widget.values,
-            labels: widget.labels,
-            color: widget.color,
-            semanticsLabel: widget.semanticsLabel,
-            dateAxis: widget.dateAxis,
-          )
-        else
-          _ChartDataTable(
-            values: widget.values,
-            labels: widget.labels,
-            rowAction: widget.rowAction,
-          ),
-      ],
-    );
-  }
+      ),
+      _ReportCard(
+        _showChart
+            ? _BarChart(
+                key: const ValueKey('period-chart'),
+                values: widget.values,
+                labels: widget.labels,
+                color: widget.color,
+                semanticsLabel: widget.semanticsLabel,
+                highlight: widget.highlight,
+                onMonth: widget.onMonth,
+              )
+            : _ChartDataTable(
+                values: widget.values,
+                labels: widget.labels,
+                rowAction: widget.onMonth == null
+                    ? null
+                    : (i) =>
+                          () => widget.onMonth!(i),
+              ),
+      ),
+    ],
+  );
 }
 
 class _BarChart extends StatelessWidget {
@@ -764,14 +715,17 @@ class _BarChart extends StatelessWidget {
     required this.labels,
     required this.color,
     required this.semanticsLabel,
-    this.dateAxis = false,
+    super.key,
+    this.highlight,
+    this.onMonth,
   });
 
   final List<int> values;
   final List<String> labels;
   final Color color;
   final String semanticsLabel;
-  final bool dateAxis;
+  final int? highlight;
+  final ValueChanged<int>? onMonth;
 
   @override
   Widget build(BuildContext context) {
@@ -799,49 +753,61 @@ class _BarChart extends StatelessWidget {
               children: [
                 for (var index = 0; index < values.length; index++)
                   Expanded(
-                    child: Tooltip(
-                      message: '${labels[index]} · ${formatWon(values[index])}',
-                      triggerMode: TooltipTriggerMode.tap,
-                      preferBelow: false,
-                      child: Semantics(
-                        button: true,
-                        label: '${labels[index]} ${formatWon(values[index])}',
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Positioned(
-                              left: 1,
-                              right: 1,
-                              top: values[index] < 0
-                                  ? zero
-                                  : math.max(
-                                      0,
-                                      zero -
-                                          height *
-                                              math.max(
-                                                0.02,
-                                                values[index] / range,
-                                              ),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      key: ValueKey('report-slot-$index'),
+                      onTap: onMonth == null ? null : () => onMonth!(index),
+                      child: Tooltip(
+                        message:
+                            '${labels[index]} · ${formatWon(values[index])}',
+                        triggerMode: onMonth == null
+                            ? TooltipTriggerMode.tap
+                            : TooltipTriggerMode.longPress,
+                        preferBelow: false,
+                        child: Semantics(
+                          button: true,
+                          label: '${labels[index]} ${formatWon(values[index])}',
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Positioned(
+                                left: 1,
+                                right: 1,
+                                top: values[index] < 0
+                                    ? zero
+                                    : math.max(
+                                        0,
+                                        zero -
+                                            height *
+                                                math.max(
+                                                  0.02,
+                                                  values[index] / range,
+                                                ),
+                                      ),
+                                bottom: values[index] < 0
+                                    ? math.max(
+                                        0,
+                                        height -
+                                            zero +
+                                            height * (values[index] / range),
+                                      )
+                                    : height - zero,
+                                child: DecoratedBox(
+                                  key: ValueKey('report-bar-$index'),
+                                  decoration: BoxDecoration(
+                                    color: index == highlight
+                                        ? Theme.of(context).colorScheme.primary
+                                        : values[index] == 0
+                                        ? axisColor
+                                        : color,
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(3),
                                     ),
-                              bottom: values[index] < 0
-                                  ? math.max(
-                                      0,
-                                      height -
-                                          zero +
-                                          height * (values[index] / range),
-                                    )
-                                  : height - zero,
-                              child: DecoratedBox(
-                                key: ValueKey('report-bar-$index'),
-                                decoration: BoxDecoration(
-                                  color: values[index] == 0 ? axisColor : color,
-                                  borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(3),
                                   ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -858,33 +824,7 @@ class _BarChart extends StatelessWidget {
           '합계 ${formatWon(values.fold(0, (sum, value) => sum + value))}',
       child: SizedBox(
         height: 184,
-        child: dateAxis
-            ? _DateAxis(labels: labels, plot: plot)
-            : Column(
-                children: [
-                  Expanded(child: plot),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      for (var index = 0; index < labels.length; index++)
-                        Expanded(
-                          child: Text(
-                            index == 0 ||
-                                    index == labels.length ~/ 2 ||
-                                    index == labels.length - 1
-                                ? labels[index]
-                                : '',
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+        child: _DateAxis(labels: labels, plot: plot),
       ),
     );
   }
