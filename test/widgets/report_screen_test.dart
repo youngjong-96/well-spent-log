@@ -27,6 +27,52 @@ void main() {
     }
   });
 
+  void checkBreakdown(
+    WidgetTester tester,
+    String label,
+    int amount,
+    String share,
+  ) {
+    expect(tester.takeException(), isNull);
+    final heading = tester.getRect(find.text('어디에 썼나요'));
+    final caption = find.text(label);
+    final bounds = tester.getRect(caption);
+    final paragraph = tester.renderObject<RenderParagraph>(caption);
+    expect(
+      paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: 0, extentOffset: label.length),
+          )
+          .map((box) => box.top)
+          .toSet(),
+      hasLength(1),
+    );
+    expect(bounds.center.dy, closeTo(heading.center.dy, 1));
+    expect(bounds.left, greaterThanOrEqualTo(heading.right + 12));
+    expect(
+      bounds.right,
+      closeTo(tester.getSize(find.byType(Scaffold)).width - 16, 1),
+    );
+
+    final indicator = find.byType(LinearProgressIndicator).first;
+    final row = find
+        .ancestor(of: indicator, matching: find.byType(InkWell))
+        .first;
+    Rect cell(String text) =>
+        tester.getRect(find.descendant(of: row, matching: find.text(text)));
+    final name = cell('식비');
+    final value = cell(formatWon(amount));
+    final percent = cell(share);
+    final bar = tester.getRect(indicator);
+    expect(value.center.dy, closeTo(name.center.dy, 1));
+    expect(value.left, greaterThanOrEqualTo(name.right + 7));
+    expect(percent.top, greaterThan(value.bottom));
+    expect(percent.right, closeTo(value.right, 1));
+    expect(bar.center.dy, closeTo(percent.center.dy, 1));
+    expect(bar.left, closeTo(name.left, 1));
+    expect(percent.left - bar.right, closeTo(8, 1));
+  }
+
   Future<void> pumpAnnual(
     WidgetTester tester,
     List<int> totals, {
@@ -127,6 +173,7 @@ void main() {
           ..[1] = 1000,
         populated: true,
       );
+      checkBreakdown(tester, '연간 카테고리 비중', 3000, '75%');
       expect(find.text('가장 큰 비중 · 식비 75%'), findsOneWidget);
       expect(find.byKey(const ValueKey('report-donut')), findsOneWidget);
       expect(
@@ -262,6 +309,7 @@ void main() {
     expect(find.text('하루 평균 ${formatWon(30000 ~/ now.day)}'), findsOneWidget);
     expect(find.text('최대 20,000원 · 병원'), findsOneWidget);
     expect(find.byKey(const ValueKey('report-donut')), findsOneWidget);
+    checkBreakdown(tester, '카테고리별 비중', 20000, '67%');
     final bars = find.byType(LinearProgressIndicator);
     expect(
       tester.widgetList<LinearProgressIndicator>(bars).map((w) => w.value),

@@ -636,15 +636,14 @@ class _Heading extends StatelessWidget {
         Expanded(
           child: Text(
             title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
           ),
         ),
-        if (trailing != null)
-          Flexible(
-            child: Align(alignment: Alignment.centerRight, child: trailing),
-          ),
+        if (trailing != null) ...[const SizedBox(width: 12), trailing!],
       ],
     ),
   );

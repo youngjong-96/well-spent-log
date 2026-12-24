@@ -59,6 +59,7 @@ class _Breakdown extends StatelessWidget {
               : Text(
                   annual ? '연간 카테고리 비중' : '카테고리별 비중',
                   style: muted,
+                  softWrap: false,
                   textAlign: TextAlign.end,
                 ),
         ),
@@ -237,6 +238,46 @@ class _BreakdownRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final item = slice.item;
+    final nameAndAmount = LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          Expanded(
+            child: Text(
+              item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * .65),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                formatWon(item.amount),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    final percent = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 34),
+      child: Text(
+        slice.percent,
+        textAlign: TextAlign.end,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -253,52 +294,43 @@ class _BreakdownRow extends StatelessWidget {
                 radius: 10,
               ),
             const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  if (!payment) ...[
+            if (payment) ...[
+              Expanded(child: nameAndAmount),
+              const SizedBox(width: 8),
+              percent,
+            ] else
+              Expanded(
+                child: Column(
+                  children: [
+                    nameAndAmount,
                     const SizedBox(height: 6),
-                    LinearProgressIndicator(
-                      value: slice.ratio,
-                      minHeight: 5,
-                      color: slice.color,
-                      backgroundColor:
-                          theme.colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: LinearProgressIndicator(
+                            value: slice.ratio,
+                            minHeight: 5,
+                            color: slice.color,
+                            backgroundColor:
+                                theme.colorScheme.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(5),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        percent,
+                      ],
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Flexible(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      formatWon(item.amount),
-                      style: theme.textTheme.titleSmall,
-                    ),
-                  ),
-                  Text(
-                    slice.percent,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (onTap != null)
+            if (onTap != null) ...[
+              const SizedBox(width: 6),
               Icon(
                 Icons.chevron_right,
                 size: 18,
                 color: theme.colorScheme.outline,
               ),
+            ],
           ],
         ),
       ),
