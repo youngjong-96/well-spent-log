@@ -2,10 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:well_spent_log/src/app/theme/app_theme.dart';
 import 'package:well_spent_log/src/application/providers.dart';
+import 'package:well_spent_log/src/data/local/app_database.dart';
+import 'package:well_spent_log/src/data/repositories/finance_repository.dart';
+import 'package:well_spent_log/src/data/services/notification_service.dart';
+import 'package:well_spent_log/src/data/settings/settings_store.dart';
 import 'package:well_spent_log/src/domain/models/category.dart';
 import 'package:well_spent_log/src/domain/models/payment_method.dart';
+import 'package:well_spent_log/src/domain/models/transaction_draft.dart';
 import 'package:well_spent_log/src/domain/models/transaction_record.dart';
 import 'package:well_spent_log/src/features/transactions/transactions_screen.dart';
 import 'package:well_spent_log/src/shared/formatters.dart';
@@ -83,6 +90,79 @@ void main() {
   });
 
   setUpAll(() => initializeDateFormatting('ko_KR'));
+
+  testWidgets('월별, 전체 기간, 직접 지정에서 쉼표가 있는 금액과 없는 금액을 검색한다', (tester) async {
+    final now = DateTime(2026, 12, 12);
+    final controller = TransactionsScreenController();
+    addTearDown(controller.dispose);
+    sqfliteFfiInit();
+    SharedPreferences.setMockInitialValues({});
+    final database = AppDatabase(
+      factory: databaseFactoryFfiNoIsolate,
+      databasePath: inMemoryDatabasePath,
+    );
+    addTearDown(database.close);
+    final repository = FinanceRepository(
+      database: database,
+      settingsStore: SettingsStore(),
+      notificationService: NotificationService(),
+    );
+    addTearDown(repository.dispose);
+    await tester.runAsync(() async {
+      await repository.initialize();
+      final category = (await repository.listCategories()).first.id;
+      final method = (await repository.listPaymentMethods()).first.id;
+      for (final (date, amount, memo) in [
+        (now, 14500, '점심'),
+        (now, 3500, '간식'),
+        (DateTime(2026, 11), 14500, '지난달 저녁'),
+      ]) {
+        await repository.addTransaction(
+          TransactionDraft(
+            type: RecordType.expense,
+            occurredAt: date,
+            amount: amount,
+            memo: memo,
+            categoryId: category,
+            paymentMethodId: method,
+          ),
+        );
+      }
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [financeRepositoryProvider.overrideWithValue(repository)],
+        child: MaterialApp(
+          home: Scaffold(
+            body: TransactionsScreen(
+              controller: controller,
+              now: () => now,
+              pickRange: (_, initial, first, last) async =>
+                  DateTimeRange(start: now, end: now),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('메모, 카테고리, 결제수단, 금액'), findsOneWidget);
+    var current = '월별';
+    for (final period in ['월별', '전체 기간', '직접 지정']) {
+      if (period != current) await choose(tester, current, period);
+      current = period;
+      for (final query in ['14500', '14,500', ' 4,50 ']) {
+        await tester.enterText(find.byType(TextFormField), query);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pumpAndSettle();
+        expect(find.text('점심'), findsOneWidget);
+        expect(find.text('간식'), findsNothing);
+        expect(
+          find.text('지난달 저녁'),
+          period == '전체 기간' ? findsOneWidget : findsNothing,
+        );
+      }
+    }
+  });
 
   for (final (filter, total) in [('교통', '3,000'), ('카드', '5,000')]) {
     testWidgets('전체 기간에서 검색어 없이 $filter 필터로 지난달 내역을 조회한다', (tester) async {

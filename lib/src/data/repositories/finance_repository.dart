@@ -269,8 +269,12 @@ class FinanceRepository {
     String query, {
     DateTime? start,
     DateTime? endExclusive,
-  }) =>
-      _listTransactions(start: start, endExclusive: endExclusive, query: query);
+  }) => _listTransactions(
+    start: start,
+    endExclusive: endExclusive,
+    query: query,
+    searchAmount: true,
+  );
 
   // Existing links can outlive the expense in the trash. Only this lookup
   // includes deleted rows, so they can be identified and unlinked.

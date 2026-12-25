@@ -209,6 +209,23 @@ void main() {
         unorderedEquals([expense, refund, earlier, wildcardLookalike]),
       );
       expect(await repository.searchTransactions('없는 검색어'), isEmpty);
+
+      final current = await add(month, 14500, '저녁');
+      final previous = await add(previousMonth, 14500, '아침');
+      for (final query in ['14500', '14,500', ' 4,50 ']) {
+        final ranged = await repository.searchTransactions(
+          query,
+          start: month,
+          endExclusive: DateTime(2025, 3),
+        );
+        expect(ranged.map((record) => record.id), [current]);
+        final matches = await repository.searchTransactions(query);
+        expect(
+          matches.map((record) => record.id),
+          unorderedEquals([current, previous]),
+        );
+      }
+      expect(await repository.searchTransactions('14500원'), isEmpty);
     },
   );
 
