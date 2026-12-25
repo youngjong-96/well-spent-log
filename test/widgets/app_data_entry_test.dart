@@ -653,6 +653,102 @@ void main() {
     expect(repository.savedTransactions.single.amount, 5000);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('memo chips filter by category and fill only the memo', (
+    tester,
+  ) async {
+    final repository = _FakeSpendingRepository()
+      ..suggestions = {
+        1: ['Coffee', 'Lunch'],
+        9: ['Coffee date', 'Movie'],
+      };
+    addTearDown(repository.dispose);
+    await repository.savePaymentMethod(name: 'Card');
+    await _openExpenseForm(
+      tester,
+      repository: repository,
+      theme: AppTheme.light,
+    );
+    final fields = find.byType(TextFormField);
+    final memo = fields.at(1);
+    final dropdowns = find.byType(DropdownButtonFormField<int>);
+    Future<void> choose(int index, String name) async {
+      await tester.ensureVisible(dropdowns.at(index));
+      await tester.pumpAndSettle();
+      await tester.tap(dropdowns.at(index));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Coffee'), findsOneWidget);
+    expect(find.text('Lunch'), findsOneWidget);
+    expect(find.text('Movie'), findsNothing);
+    await tester.enterText(fields.first, '7200');
+    await choose(1, 'Card');
+    await tester.enterText(memo, ' OFF ');
+    await tester.pumpAndSettle();
+    expect(find.text('Lunch'), findsNothing);
+    expect(find.text('Coffee'), findsOneWidget);
+    await choose(0, '데이트비용');
+    expect(find.text('Coffee'), findsNothing);
+    expect(find.text('Movie'), findsNothing);
+    final chip = find.widgetWithText(ActionChip, 'Coffee date');
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    final controller = tester.widget<TextFormField>(memo).controller!;
+    expect(controller.text, 'Coffee date');
+    expect(controller.selection, const TextSelection.collapsed(offset: 11));
+    expect(chip, findsNothing);
+    expect(
+      tester.widget<TextFormField>(fields.first).controller!.text,
+      '7,200',
+    );
+    expect(tester.state<FormFieldState<int>>(dropdowns.first).value, 9);
+    expect(tester.state<FormFieldState<int>>(dropdowns.at(1)).value, 2);
+  });
+
+  testWidgets(
+    'editing on a narrow screen filters the initial memo and hides exact matches',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repository = _FakeSpendingRepository()
+        ..suggestions = {
+          9: [
+            'Lunch',
+            'Dinner',
+            'Lunch with friends at the restaurant downtown',
+          ],
+        };
+      addTearDown(repository.dispose);
+      await _openExpenseForm(
+        tester,
+        repository: repository,
+        theme: AppTheme.light,
+        record: TransactionRecord(
+          id: 42,
+          type: RecordType.expense,
+          occurredAt: DateTime(2026, 8, 1),
+          amount: 5000,
+          memo: ' lun ',
+          categoryId: 9,
+          paymentMethodId: 1,
+        ),
+      );
+      expect(find.widgetWithText(ActionChip, 'Lunch'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, 'Dinner'), findsNothing);
+      await tester.enterText(find.byType(TextFormField).at(1), ' DINNER ');
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ActionChip, 'Dinner'), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'Lunch'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('메모는 펼쳐진 선택 입력이며 완료로 저장하지 않는다', (tester) async {
     final repository = _FakeSpendingRepository();
     addTearDown(repository.dispose);
@@ -1012,6 +1108,14 @@ class _RetryLockService extends LockService {
 }
 
 class _FakeSpendingRepository extends FinanceRepository {
+  Map<int, List<String>> suggestions = const {};
+
+  @override
+  Future<List<String>> listCategoryMemoSuggestions(
+    int categoryId, {
+    int limit = 8,
+  }) async => suggestions[categoryId] ?? const [];
+
   Completer<void>? categoryGate;
   final started = <String>[];
   _FakeSpendingRepository()

@@ -298,13 +298,16 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
         if (_paymentName(record).isNotEmpty) _paymentName(record),
     }.toList()..sort();
     final normalizedQuery = _query.toLowerCase();
+    final digits = normalizedQuery.replaceAll(',', '');
+    final matchAmount = monthlyMode && RegExp(r'^[0-9]+$').hasMatch(digits);
     final filtered = records.where((record) {
       final matchesQuery =
           !monthlyMode ||
           normalizedQuery.isEmpty ||
           record.memo.toLowerCase().contains(normalizedQuery) ||
           (record.categoryName ?? '').toLowerCase().contains(normalizedQuery) ||
-          _paymentName(record).toLowerCase().contains(normalizedQuery);
+          _paymentName(record).toLowerCase().contains(normalizedQuery) ||
+          (matchAmount && record.amount.toString().contains(digits));
       return matchesQuery &&
           (_categoryFilterId == null ||
               record.categoryId == _categoryFilterId) &&
@@ -916,7 +919,7 @@ class _ListControls extends StatelessWidget {
                   textInputAction: TextInputAction.search,
                   decoration: const InputDecoration(
                     labelText: '지출 검색',
-                    hintText: '메모, 카테고리, 결제수단',
+                    hintText: '메모, 카테고리, 결제수단, 금액',
                     prefixIcon: Icon(Icons.search),
                   ),
                 ),

@@ -102,6 +102,70 @@ void main() {
     );
   });
 
+  Future<void> seedRefund() async {
+    final db = await database.database;
+    final timestamp = now.toIso8601String();
+    final common = {
+      'category_id': (await db.query('categories')).first['id'],
+      'payment_method_id': (await db.query('payment_methods')).first['id'],
+      'occurred_at': timestamp,
+      'created_at': timestamp,
+      'updated_at': timestamp,
+    };
+    await db.insert('transactions', {
+      ...common,
+      'id': 1,
+      'type': 'expense',
+      'amount': 5000,
+    });
+    await db.insert('transactions', {
+      ...common,
+      'id': 2,
+      'type': 'refund',
+      'amount': 1000,
+      'refunded_expense_id': 1,
+    });
+  }
+
+  test(
+    'auto backup round-trips a refund after its original is trashed',
+    () async {
+      await seedRefund();
+      final db = await database.database;
+      await db.update('transactions', {
+        'deleted_at': now.toIso8601String(),
+      }, where: 'id = 1');
+      await service.runAutoBackup();
+      final bytes = store.files.values.single;
+      final data = jsonDecode(utf8.decode(bytes)) as Map;
+      final refund = (data['transactions'] as List).single as Map;
+      expect(refund, containsPair('refunded_expense_id', null));
+      await service.restoreJson(bytes);
+      final restored = (await db.query('transactions')).single;
+      expect(restored['type'], 'refund');
+      expect(restored['amount'], 1000);
+      expect(restored['refunded_expense_id'], isNull);
+    },
+  );
+
+  test('restore detaches only dangling refund links in older JSON', () async {
+    await seedRefund();
+    final file = await service.createJsonBackup();
+    final data = jsonDecode(await file.readAsString()) as Map;
+    final rows = data['transactions'] as List;
+    final refund = rows.singleWhere((row) => row['type'] == 'refund') as Map;
+    rows.insert(0, {...refund, 'id': 3, 'refunded_expense_id': 999});
+    await service.restoreJson(utf8.encode(jsonEncode(data)));
+    final db = await database.database;
+    final refunds = await db.query(
+      'transactions',
+      where: "type = 'refund'",
+      orderBy: 'id',
+    );
+    expect(refunds.map((row) => row['refunded_expense_id']), [1, null]);
+    expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+  });
+
   test(
     'successful auto backups update history, notify once and rotate only auto files',
     () async {

@@ -16,14 +16,37 @@ import 'hidden_item_widgets.dart';
 
 const _duplicateNameMessage = '이미 있는 카테고리 이름이에요';
 
-class CategoryBudgetScreen extends ConsumerWidget {
+final _monthlySummary = FutureProvider.autoDispose
+    .family<HomeSummary, DateTime>((ref, month) {
+      ref.watch(dataRevisionProvider);
+      return ref.watch(financeRepositoryProvider).getHomeSummary(month);
+    });
+
+class CategoryBudgetScreen extends ConsumerStatefulWidget {
   const CategoryBudgetScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CategoryBudgetScreen> createState() =>
+      _CategoryBudgetScreenState();
+}
+
+class _CategoryBudgetScreenState extends ConsumerState<CategoryBudgetScreen> {
+  DateTime? _selectedMonth;
+
+  void _moveMonth(DateTime month, int delta) {
+    setState(() => _selectedMonth = DateTime(month.year, month.month + delta));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final styles = Theme.of(context).textTheme;
+    final provider = _selectedMonth == null
+        ? homeSummaryProvider
+        : _monthlySummary(_selectedMonth!);
     final categories = ref.watch(categoriesProvider);
     final hiddenCategories = ref.watch(hiddenCategoriesProvider);
-    final summary = ref.watch(homeSummaryProvider);
+    final summary = ref.watch(provider);
     return Scaffold(
       appBar: AppBar(title: const Text('카테고리와 예산')),
       body: categories.when(
@@ -33,7 +56,7 @@ class CategoryBudgetScreen extends ConsumerWidget {
         data: (items) => summary.when(
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, stackTrace) =>
-              _RetryBody(onRetry: () => ref.invalidate(homeSummaryProvider)),
+              _RetryBody(onRetry: () => ref.invalidate(provider)),
           data: (home) => ReorderableListView.builder(
             buildDefaultDragHandles: false,
             itemCount: items.length,
@@ -46,6 +69,63 @@ class CategoryBudgetScreen extends ConsumerWidget {
             padding: const EdgeInsets.only(bottom: 32),
             header: Column(
               children: [
+                Card(
+                  margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  elevation: 0,
+                  color: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                    side: BorderSide(color: colors.outlineVariant),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 16,
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: '이전 달',
+                          onPressed: () => _moveMonth(home.month, -1),
+                          icon: const Icon(Icons.chevron_left),
+                        ),
+                        Expanded(
+                          child: Column(
+                            children: [
+                              Text(
+                                '${home.month.year}년 ${home.month.month}월 총 예산',
+                                textAlign: TextAlign.center,
+                                style: styles.titleSmall,
+                              ),
+                              const SizedBox(height: 4),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  formatWon(
+                                    items.fold<int>(
+                                      0,
+                                      (sum, item) =>
+                                          sum + _budgetFor(home, item.id),
+                                    ),
+                                  ),
+                                  style: styles.headlineSmall?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                    color: colors.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '다음 달',
+                          onPressed: () => _moveMonth(home.month, 1),
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
                 ListTile(
                   minTileHeight: 64,
                   leading: const Icon(Icons.date_range_outlined),
@@ -88,6 +168,7 @@ class CategoryBudgetScreen extends ConsumerWidget {
                 onBudgetTap: () => _editBudget(
                   context,
                   ref,
+                  home.month,
                   category,
                   _budgetFor(home, category.id),
                 ),
@@ -138,6 +219,7 @@ class CategoryBudgetScreen extends ConsumerWidget {
   Future<void> _editBudget(
     BuildContext context,
     WidgetRef ref,
+    DateTime month,
     SpendingCategory category,
     int currentAmount,
   ) async {
@@ -174,7 +256,7 @@ class CategoryBudgetScreen extends ConsumerWidget {
     if (result != null) {
       await ref
           .read(financeRepositoryProvider)
-          .setBudget(categoryId: category.id, amount: result);
+          .setBudget(categoryId: category.id, amount: result, anchor: month);
     }
   }
 

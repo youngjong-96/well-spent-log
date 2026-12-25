@@ -269,8 +269,12 @@ class FinanceRepository {
     String query, {
     DateTime? start,
     DateTime? endExclusive,
-  }) =>
-      _listTransactions(start: start, endExclusive: endExclusive, query: query);
+  }) => _listTransactions(
+    start: start,
+    endExclusive: endExclusive,
+    query: query,
+    searchAmount: true,
+  );
 
   // Existing links can outlive the expense in the trash. Only this lookup
   // includes deleted rows, so they can be identified and unlinked.
@@ -354,6 +358,28 @@ class FinanceRepository {
       ${limit == null ? '' : 'LIMIT $limit'}
       ''', arguments);
     return rows.map(TransactionRecord.fromMap).toList();
+  }
+
+  Future<List<String>> listCategoryMemoSuggestions(
+    int categoryId, {
+    int limit = 8,
+  }) async {
+    if (limit <= 0) return const [];
+    final db = await _database.database;
+    // Pair each ISO timestamp with its padded id so ties use the latest row.
+    final rows = await db.rawQuery(
+      '''
+      SELECT trim(memo, ?) AS suggestion
+      FROM transactions
+      WHERE category_id = ? AND deleted_at IS NULL
+      GROUP BY suggestion
+      HAVING suggestion <> ''
+      ORDER BY count(*) DESC, max(occurred_at || ' ' || printf('%020d', id)) DESC
+      LIMIT ?
+    ''',
+      [' \t\n\r\u000b\f\u00a0\u3000', categoryId, limit],
+    );
+    return rows.map((row) => row['suggestion'] as String).toList();
   }
 
   Future<List<TransactionRecord>> listDeletedTransactions() async {
