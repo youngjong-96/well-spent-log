@@ -201,11 +201,13 @@ class BackupService {
     final buffer = StringBuffer('\uFEFF');
     buffer.writeln('날짜,구분,금액,카테고리,결제수단,메모');
     for (final row in rows) {
+      final type = row['type'] as String;
+      final amount = row['amount'] as int;
       buffer.writeln(
         csvTransactionRow(
           occurredAt: row['occurred_at'] as String,
-          label: _typeLabel(row['type'] as String),
-          amount: row['amount'] as int,
+          label: _typeLabel(type),
+          amount: type == 'refund' ? -amount : amount,
           category: row['category'] as String? ?? '',
           paymentMethod: row['payment_method'] as String? ?? '',
           memo: row['memo'] as String? ?? '',
