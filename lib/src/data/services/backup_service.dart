@@ -124,19 +124,23 @@ class BackupService {
         data[table] = await _rowsForExport(txn, table);
       }
     });
-    // A deleted original expense is excluded from backups; detach its refunds.
-    final transactions = data['transactions']! as List<Map<String, Object?>>;
-    final includedIds = transactions.map((row) => row['id']).toSet();
-    data['transactions'] = transactions
-        .map(
-          (row) => {
-            ...row,
-            if (!includedIds.contains(row['refunded_expense_id']))
-              'refunded_expense_id': null,
-          },
-        )
-        .toList();
+    _detachMissingRefundSources(data);
     return utf8.encode(const JsonEncoder.withIndent('  ').convert(data));
+  }
+
+  // Older backups can still reference an original omitted from the export.
+  void _detachMissingRefundSources(Map<String, Object?> data) {
+    final transactions = data['transactions']! as List;
+    if (transactions.any((row) => row is! Map<String, Object?>)) {
+      throw const FormatException('transactions 데이터 형식이 잘못됐습니다.');
+    }
+    final rows = transactions.cast<Map<String, Object?>>();
+    final includedIds = rows.map((row) => row['id']).toSet();
+    data['transactions'] = rows.map((row) {
+      final source = row['refunded_expense_id'];
+      if (source == null || includedIds.contains(source)) return row;
+      return {...row, 'refunded_expense_id': null};
+    }).toList();
   }
 
   Future<String> backupLocation() => _fileStore.locationDescription();
@@ -197,11 +201,13 @@ class BackupService {
     final buffer = StringBuffer('\uFEFF');
     buffer.writeln('날짜,구분,금액,카테고리,결제수단,메모');
     for (final row in rows) {
+      final type = row['type'] as String;
+      final amount = row['amount'] as int;
       buffer.writeln(
         csvTransactionRow(
           occurredAt: row['occurred_at'] as String,
-          label: _typeLabel(row['type'] as String),
-          amount: row['amount'] as int,
+          label: _typeLabel(type),
+          amount: type == 'refund' ? -amount : amount,
           category: row['category'] as String? ?? '',
           paymentMethod: row['payment_method'] as String? ?? '',
           memo: row['memo'] as String? ?? '',
@@ -298,6 +304,7 @@ class BackupService {
         throw FormatException('$table 데이터가 없습니다.');
       }
     }
+    _detachMissingRefundSources(data);
     // Use the real SQLite schema in memory to validate constraints before
     // asking for confirmation or writing a safety backup.
     final validation = _appDatabase.createValidationDatabase();

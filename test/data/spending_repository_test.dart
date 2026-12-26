@@ -791,10 +791,10 @@ void main() {
       expect(data['schemaVersion'], 2);
       expect(data.containsKey('accounts'), isFalse);
       expect(data.containsKey('account_ledger'), isFalse);
-      expect(
-        (data['transactions'] as List).single['refunded_expense_id'],
-        isNull,
-      );
+      final refund = (data['transactions'] as List).single;
+      expect(refund['refunded_expense_id'], isNull);
+      expect(refund['amount'], isA<int>());
+      expect(refund['amount'], 1000);
       final csv = await (await backup.createCsvExport()).readAsString();
       expect(csv, contains('네이버페이'));
       expect(csv, contains('환불'));
@@ -811,6 +811,28 @@ void main() {
       );
     },
   );
+
+  test('CSV amounts sum to net spending after refunds', () async {
+    final directory = await Directory.systemTemp.createTemp('spending_csv_');
+    addTearDown(() => directory.delete(recursive: true));
+    final backup = BackupService(database, exportDirectory: directory);
+    final id = await repository.addTransaction(draft(5000));
+    await repository.addTransaction(
+      draft(1000, type: RecordType.refund, source: id),
+    );
+
+    final lines = await (await backup.createCsvExport()).readAsLines();
+    final rows = lines.skip(1).map((line) => line.split(','));
+    expect(rows.map((row) => row.sublist(1, 3)), [
+      ['"지출"', '"5000"'],
+      ['"환불"', '"-1000"'],
+    ]);
+    final amounts = rows.map((row) => int.parse(row[2].replaceAll('"', '')));
+    expect(
+      amounts.reduce((a, b) => a + b),
+      netExpenseTotal(await repository.listTransactions()),
+    );
+  });
 
   test(
     'ZIP contains an unmodified UTF-8 CSV including special memo characters',
@@ -832,6 +854,7 @@ void main() {
           memo: '점심, "메모"\n둘째 줄',
         ),
       );
+      await repository.addTransaction(draft(1000, type: RecordType.refund));
       final csv = await backup.createCsvExport();
       final expectedBytes = await csv.readAsBytes();
       expect(expectedBytes.take(3), [0xef, 0xbb, 0xbf]);
@@ -846,6 +869,7 @@ void main() {
       expect(file.name, endsWith('.csv'));
       expect(file.name, isNot(contains('/')));
       expect(file.content, expectedBytes);
+      expect(utf8.decode(file.content), contains('"환불","-1000"'));
       expect(utf8.decode(file.content), contains('"점심, ""메모""\n둘째 줄"'));
     },
   );

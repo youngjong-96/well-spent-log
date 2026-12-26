@@ -6,8 +6,8 @@ import '../../application/providers.dart';
 import '../../shared/widgets/category_icon_badge.dart';
 import '../onboarding/onboarding_screen.dart';
 
-// Keep in sync with pubspec.yaml (version: 1.0.0+21).
-const _version = '잘쓸결심 1.0.0 (21)';
+// Keep in sync with pubspec.yaml (version: 1.0.0+22).
+const _version = '잘쓸결심 1.0.0 (22)';
 
 final _autoBackupProvider = FutureProvider.autoDispose<bool>(
   (ref) => ref.watch(settingsStoreProvider).getAutoBackupEnabled(),
