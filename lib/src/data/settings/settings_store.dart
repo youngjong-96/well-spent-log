@@ -1,6 +1,18 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SettingsStore {
+  // Calendar month of dismissal or opening (YYYY-MM), not the report month.
+  static const _recapKey = 'last_seen_recap_month';
+
+  Future<String?> getLastSeenRecapMonth() async =>
+      (await _preferences).getString(_recapKey);
+
+  Future<void> setLastSeenRecapMonth(String month) async {
+    if (!await (await _preferences).setString(_recapKey, month)) {
+      throw StateError('Could not save recap month.');
+    }
+  }
+
   Future<bool> getOnboardingCompleted() async =>
       (await _preferences).getBool('onboarding_completed') ?? false;
 

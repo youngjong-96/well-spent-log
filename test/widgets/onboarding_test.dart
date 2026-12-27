@@ -73,6 +73,7 @@ void main() {
     WidgetTester tester,
     Widget child, {
     NotificationService? notificationService,
+    DateTime Function()? clock,
   }) async {
     tester.view.physicalSize = const Size(384, 800);
     tester.view.devicePixelRatio = 1;
@@ -83,6 +84,7 @@ void main() {
         overrides: [
           financeRepositoryProvider.overrideWithValue(repository),
           appDatabaseProvider.overrideWithValue(database),
+          if (clock != null) clockProvider.overrideWithValue(clock),
           if (notificationService != null)
             notificationServiceProvider.overrideWithValue(notificationService),
         ],
@@ -222,6 +224,82 @@ void main() {
     await tester.tap(target);
     await settle(tester);
   }
+
+  group('지난달 결산', () {
+    Future<void> waitForRecap(WidgetTester tester) async {
+      for (var i = 0; i < 6 && find.text('12월 결산').evaluate().isEmpty; i++) {
+        await settle(tester);
+      }
+      expect(find.text('12월 결산'), findsOneWidget);
+    }
+
+    final december = DateTime(2025, 12);
+    Future<String> seed(WidgetTester tester, int budget) async {
+      await SettingsStore().setOnboardingCompleted();
+      return (await tester.runAsync(() async {
+        final category = (await repository.listCategories()).first;
+        await repository.setBudget(
+          categoryId: category.id,
+          amount: budget,
+          anchor: december,
+        );
+        await repository.addTransaction(
+          TransactionDraft(
+            type: RecordType.expense,
+            occurredAt: december,
+            amount: 2000,
+            categoryId: category.id,
+            paymentMethodId: (await repository.listPaymentMethods()).first.id,
+            memo: '점심',
+          ),
+        );
+        return category.name;
+      }))!;
+    }
+
+    for (final (budget, message) in [
+      (3000, '1,000원 아꼈어요'),
+      (1000, '예산보다 1,000원 더 썼어요'),
+      (0, '총 2,000원 사용했어요'),
+    ]) {
+      testWidgets('예산 $budget 및 닫기', (tester) async {
+        final name = await seed(tester, budget);
+        await mount(tester, const AppShell(), clock: () => DateTime(2026, 1));
+        await waitForRecap(tester);
+        expect(find.text(message), findsOneWidget);
+        expect(find.text('가장 많이 쓴 카테고리: $name'), findsOneWidget);
+        await tester.tap(find.byTooltip('닫기'));
+        await settle(tester);
+        expect(find.text('12월 결산'), findsNothing);
+        expect(await SettingsStore().getLastSeenRecapMonth(), '2026-01');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await mount(
+          tester,
+          const AppShell(),
+          clock: () => DateTime(2026, 1, 31),
+        );
+        expect(find.text('12월 결산'), findsNothing);
+      });
+    }
+
+    testWidgets('빈 달은 건너뛰고 새해에 월간 보고서를 연다', (tester) async {
+      await seed(tester, 3000);
+      var now = DateTime(2025, 12, 31);
+      await mount(tester, const AppShell(), clock: () => now);
+      expect(find.text('11월 결산'), findsNothing);
+      await tapLabel(tester, '보고서');
+      await tapLabel(tester, '연간');
+      await tapLabel(tester, '홈');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      now = DateTime(2026, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+      await waitForRecap(tester);
+      await tapLabel(tester, '보고서 보기');
+      expect(find.text(formatMonth(december)), findsOneWidget);
+      expect(await SettingsStore().getLastSeenRecapMonth(), '2026-01');
+    });
+  });
 
   testWidgets('신규 사용자만 시작 화면을 표시한다', (tester) async {
     await mount(tester, const AppShell());

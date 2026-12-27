@@ -21,6 +21,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   int _selectedIndex = 0;
+  DateTime? _initialReportMonth;
   bool _onboardingDismissed = false;
   bool _hintDismissed = false;
   bool _autoBackupScheduled = false;
@@ -109,9 +110,17 @@ class _AppShellState extends ConsumerState<AppShell> {
       });
     }
     final screens = [
-      HomeScreen(onOpenCategoryDetails: _openCategoryDetails),
+      HomeScreen(
+        onOpenCategoryDetails: _openCategoryDetails,
+        onOpenRecap: (month) => setState(() {
+          _initialReportMonth = month;
+          _selectedIndex = 2;
+        }),
+      ),
       TransactionsScreen(controller: _transactionsController),
       ReportScreen(
+        key: ValueKey(_initialReportMonth),
+        initialMonth: _initialReportMonth,
         onOpenCategoryTransactions: (month, id, name) {
           _transactionsController.openCategory(
             id,

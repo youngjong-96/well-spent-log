@@ -12,9 +12,17 @@ import '../../shared/widgets/transaction_list_tile.dart';
 import '../../shared/widgets/transaction_undo_flow.dart';
 import '../transaction/transaction_form_sheet.dart';
 import 'daily_allowance_tone.dart';
+import 'monthly_recap.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({this.onOpenCategoryDetails, this.now, super.key});
+  const HomeScreen({
+    this.onOpenCategoryDetails,
+    this.onOpenRecap,
+    this.now,
+    super.key,
+  });
+
+  final ValueChanged<DateTime>? onOpenRecap;
 
   final ValueChanged<int>? onOpenCategoryDetails;
   final DateTime Function()? now;
@@ -89,6 +97,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   ),
                 ),
               ),
+              if (widget.onOpenRecap case final open?)
+                SliverToBoxAdapter(child: MonthlyRecap(onOpen: open)),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                 sliver: SliverToBoxAdapter(

@@ -19,11 +19,13 @@ class ReportScreen extends ConsumerStatefulWidget {
   const ReportScreen({
     super.key,
     this.now,
+    this.initialMonth,
     this.onOpenCategoryTransactions,
     this.onOpenPaymentMethodTransactions,
   });
 
   final DateTime? now;
+  final DateTime? initialMonth;
   final void Function(DateTime month, int id, String name)?
   onOpenCategoryTransactions;
   final void Function(DateTime month, String name)?
@@ -40,7 +42,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   @override
   void initState() {
     super.initState();
-    final now = widget.now ?? DateTime.now();
+    final now = widget.initialMonth ?? widget.now ?? DateTime.now();
     _month = DateTime(now.year, now.month);
   }
 
