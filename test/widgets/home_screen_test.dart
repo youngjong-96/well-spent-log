@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:well_spent_log/src/app/theme/app_theme.dart';
 import 'package:well_spent_log/src/application/providers.dart';
+import 'package:well_spent_log/src/data/repositories/finance_repository.dart';
 import 'package:well_spent_log/src/domain/models/budget_period_range.dart';
 import 'package:well_spent_log/src/domain/models/budget_usage.dart';
 import 'package:well_spent_log/src/domain/models/home_summary.dart';
@@ -15,8 +16,99 @@ import 'package:well_spent_log/src/features/home/home_screen.dart';
 import 'package:well_spent_log/src/shared/formatters.dart';
 import 'package:well_spent_log/src/shared/widgets/transaction_list_tile.dart';
 
+class _HomeRepository extends Fake implements FinanceRepository {
+  final anchors = <DateTime>[];
+
+  @override
+  Stream<int> get changes => const Stream.empty();
+
+  @override
+  Future<HomeSummary> getHomeSummary([DateTime? anchorDate]) async {
+    final date = anchorDate!;
+    anchors.add(date);
+    final month = DateTime(date.year, date.month);
+    return HomeSummary(
+      month: month,
+      monthlyExpense: Money(0),
+      budgetUsages: [
+        BudgetUsage(
+          categoryId: 1,
+          categoryName: '식비',
+          spentAmount: Money(0),
+          budgetAmount: Money(930000),
+          colorHex: '#84B6E2',
+        ),
+      ],
+      period: BudgetPeriodRange(
+        startDate: month,
+        endDate: DateTime(date.year, date.month + 1, 0),
+      ),
+      monthlyTransactions: const [],
+    );
+  }
+}
+
 void main() {
   setUpAll(() => initializeDateFormatting('ko_KR'));
+
+  late DateTime now;
+  late _HomeRepository repository;
+
+  Future<void> pumpHome(WidgetTester tester, DateTime start) async {
+    now = start;
+    repository = _HomeRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clockProvider.overrideWithValue(() => now),
+          financeRepositoryProvider.overrideWithValue(repository),
+        ],
+        child: const MaterialApp(home: Scaffold(body: HomeScreen())),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> resumeAt(WidgetTester tester, DateTime date) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    now = date;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('resume refreshes the month and allowance only on a new date', (
+    tester,
+  ) async {
+    await pumpHome(tester, DateTime(2026, 12, 31, 20));
+    expect(find.text('12월'), findsOneWidget);
+    await resumeAt(tester, DateTime(2026, 12, 31, 23));
+    expect(repository.anchors, [DateTime(2026, 12, 31)]);
+
+    await resumeAt(tester, DateTime(2027, 1, 1, 8));
+    expect(repository.anchors.last, DateTime(2027, 1, 1));
+    expect(find.text('1월'), findsOneWidget);
+    expect(find.text('오늘부터 하루 30,000원'), findsOneWidget);
+  });
+
+  testWidgets('resume refreshes the summary within the same month', (
+    tester,
+  ) async {
+    await pumpHome(tester, DateTime(2027, 1, 1));
+    await resumeAt(tester, DateTime(2027, 1, 2, 9));
+    expect(repository.anchors.last, DateTime(2027, 1, 2));
+    expect(find.text('오늘부터 하루 31,000원'), findsOneWidget);
+  });
+
+  testWidgets('pull to refresh advances today without a resume', (
+    tester,
+  ) async {
+    await pumpHome(tester, DateTime(2026, 12, 31));
+    now = DateTime(2027, 1, 1, 1);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(repository.anchors.last, DateTime(2027, 1, 1));
+    expect(find.text('오늘부터 하루 30,000원'), findsOneWidget);
+  });
 
   final today = DateTime(2026, 4, 15);
   final currentMonth = DateTime(2026, 4);

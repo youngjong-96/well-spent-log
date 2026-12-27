@@ -124,9 +124,26 @@ final dataRevisionProvider = StreamProvider<int>((ref) {
   return ref.watch(financeRepositoryProvider).changes;
 });
 
+final clockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+final currentDateProvider = NotifierProvider<CurrentDateController, DateTime>(
+  CurrentDateController.new,
+);
+
+class CurrentDateController extends Notifier<DateTime> {
+  @override
+  DateTime build() => DateUtils.dateOnly(ref.watch(clockProvider)());
+
+  void refresh() {
+    final today = DateUtils.dateOnly(ref.read(clockProvider)());
+    if (today != state) state = today;
+  }
+}
+
 final homeSummaryProvider = FutureProvider<HomeSummary>((ref) async {
   ref.watch(dataRevisionProvider);
-  return ref.watch(financeRepositoryProvider).getHomeSummary();
+  final today = ref.watch(currentDateProvider);
+  return ref.watch(financeRepositoryProvider).getHomeSummary(today);
 });
 
 final categoryMemoSuggestionsProvider = FutureProvider.autoDispose

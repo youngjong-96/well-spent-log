@@ -80,7 +80,10 @@ void main() {
     addTearDown(repo.revisions.close);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [financeRepositoryProvider.overrideWithValue(repo)],
+        overrides: [
+          clockProvider.overrideWithValue(() => DateTime(2026, 12)),
+          financeRepositoryProvider.overrideWithValue(repo),
+        ],
         child: const MaterialApp(home: CategoryBudgetScreen()),
       ),
     );

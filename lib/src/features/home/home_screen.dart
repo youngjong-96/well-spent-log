@@ -14,25 +14,46 @@ import '../transaction/transaction_form_sheet.dart';
 import 'daily_allowance_tone.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({
-    this.onOpenCategoryDetails,
-    this.now = DateTime.now,
-    super.key,
-  });
+  const HomeScreen({this.onOpenCategoryDetails, this.now, super.key});
 
   final ValueChanged<int>? onOpenCategoryDetails;
-  final DateTime Function() now;
+  final DateTime Function()? now;
 
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(currentDateProvider.notifier).refresh();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final summary = ref.watch(homeSummaryProvider);
+    final currentDate = ref.watch(currentDateProvider);
+    final today = widget.now?.call() ?? currentDate;
     return RefreshIndicator(
-      onRefresh: () => ref.refresh(homeSummaryProvider.future),
+      onRefresh: () {
+        ref.read(currentDateProvider.notifier).refresh();
+        return ref.refresh(homeSummaryProvider.future);
+      },
       child: summary.when(
         loading: () => const _LoadingBody(),
         error: (error, stackTrace) =>
@@ -42,7 +63,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             0,
             (sum, usage) => sum + usage.budgetAmount.amount,
           );
-          final today = widget.now();
           final allowance = calculateDailyAllowance(
             month: data.month,
             today: today,
