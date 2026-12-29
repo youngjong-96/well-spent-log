@@ -1,66 +1,41 @@
 part of 'transaction_form_sheet.dart';
 
-class _DateSection extends StatelessWidget {
-  const _DateSection({
-    required this.dateFocus,
-    required this.date,
-    required this.pickDate,
-    required this.setRelativeDate,
-  });
-  final FocusNode dateFocus;
-  final DateTime date;
-  final VoidCallback pickDate;
-  final ValueChanged<int> setRelativeDate;
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Focus(
-          focusNode: dateFocus,
-          child: ListenableBuilder(
-            listenable: dateFocus,
-            builder: (context, _) {
-              final focused = dateFocus.hasFocus;
-              final scheme = Theme.of(context).colorScheme;
-              return ListTile(
-                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                  side: BorderSide(
-                    color: focused ? scheme.primary : scheme.outlineVariant,
-                    width: focused ? 1.5 : 1,
-                  ),
-                ),
-                leading: const Icon(Icons.calendar_today_outlined),
-                title: const Text('날짜'),
-                trailing: Text(formatShortDate(date)),
-                onTap: pickDate,
-              );
-            },
+extension _Date on _TransactionFormSheetState {
+  Widget _dateRow() {
+    final now = DateTime.now();
+    final prefix = DateUtils.isSameDay(now, _date)
+        ? '오늘 · '
+        : DateUtils.isSameDay(DateUtils.addDaysToDate(now, -1), _date)
+        ? '어제 · '
+        : now.year != _date.year
+        ? '${_date.year}.'
+        : '';
+    return InkWell(
+      onTap: _pickDate,
+      child: Row(
+        children: [
+          const Text('날짜'),
+          for (final i in [0, -1])
+            TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(40, 48),
+                padding: EdgeInsets.zero,
+              ),
+              onPressed: () => _setRelativeDate(i),
+              child: Text(i == 0 ? '오늘' : '어제'),
+            ),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('$prefix${formatShortDate(_date)}'),
+              ),
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => setRelativeDate(0),
-                icon: const Icon(Icons.today_outlined),
-                label: const Text('오늘'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => setRelativeDate(-1),
-                icon: const Icon(Icons.history),
-                label: const Text('어제'),
-              ),
-            ),
-          ],
-        ),
-      ],
+          const Icon(Icons.chevron_right),
+        ],
+      ),
     );
   }
 }

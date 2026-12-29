@@ -1,61 +1,64 @@
 part of 'transaction_form_sheet.dart';
 
-class _AmountField extends StatelessWidget {
-  const _AmountField({
-    required this.amountKey,
-    required this.amountController,
-    required this.amountFocus,
-    required this.focusMemo,
-    required this.dismissKeyboard,
-  });
-  final GlobalKey amountKey;
-  final TextEditingController amountController;
-  final FocusNode amountFocus;
-  final VoidCallback focusMemo;
-  final VoidCallback dismissKeyboard;
-  @override
-  Widget build(BuildContext context) {
-    return TextFormField(
-      key: amountKey,
-      controller: amountController,
-      focusNode: amountFocus,
-      keyboardType: TextInputType.number,
-      inputFormatters: [const AmountInputFormatter()],
-      textInputAction: TextInputAction.next,
-      onFieldSubmitted: (_) => focusMemo(),
-      onTapOutside: (_) => dismissKeyboard(),
-      style: Theme.of(
-        context,
-      ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w700),
-      decoration: const InputDecoration(
-        labelText: '금액',
-        suffixText: '원',
-        hintText: '0',
-      ),
-      validator: validateTransactionAmount,
-    );
+extension _Amount on _TransactionFormSheetState {
+  void _changeAmount(int value) {
+    if (value < 0) return;
+    _update(() {
+      _applied = null;
+      _amountController.text = formatAmount(value);
+    });
+    _reveal(_amountKey);
   }
-}
 
-class _QuickAmounts extends StatelessWidget {
-  const _QuickAmounts({required this.addAmount});
-  final ValueChanged<int> addAmount;
-  @override
-  Widget build(BuildContext context) {
-    return TextFieldTapRegion(
-      child: Row(
-        children: [
-          for (final amount in [1000, 5000, 10000]) ...[
-            Expanded(
-              child: OutlinedButton(
-                onPressed: () => addAmount(amount),
-                child: Text('+${formatAmount(amount)}'),
+  Widget _amountDisplay() => FormField<int>(
+    key: _amountKey,
+    validator: (_) => validateTransactionAmount(_amountController.text),
+    builder: (field) => Column(
+      children: [
+        Text('금액', style: Theme.of(context).textTheme.labelMedium),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            formatWon(_amount),
+            style: Theme.of(
+              context,
+            ).textTheme.displaySmall?.copyWith(fontWeight: FontWeight.bold),
+          ),
+        ),
+        if (field.hasError && _amount == 0)
+          Text(
+            field.errorText!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        if (_applied case final split?)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(split.expression),
+              TextButton(onPressed: _beginSplit, child: const Text('수정')),
+              TextButton(onPressed: _restore, child: const Text('취소')),
+            ],
+          ),
+        Row(
+          children: [
+            for (final n in [1000, 5000, 10000])
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 34),
+                    ),
+                    onPressed: () => _changeAmount(_amount + n),
+                    child: FittedBox(child: Text('+${formatAmount(n)}')),
+                  ),
+                ),
               ),
-            ),
-            if (amount != 10000) const SizedBox(width: 8),
           ],
-        ],
-      ),
-    );
-  }
+        ),
+        const SizedBox(height: 6),
+      ],
+    ),
+  );
 }

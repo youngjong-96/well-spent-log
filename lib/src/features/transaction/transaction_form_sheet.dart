@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +15,8 @@ import '../onboarding/first_record_tour.dart';
 import '../onboarding/onboarding_style.dart';
 import 'refund_source_picker_sheet.dart';
 import 'transaction_form_validation.dart';
+part 'transaction_form_split.dart';
+part 'transaction_form_keypad.dart';
 part 'transaction_form_actions.dart';
 part 'transaction_form_amount.dart';
 part 'transaction_form_date.dart';
@@ -91,10 +91,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   final _amountController = TextEditingController();
   final _memoController = TextEditingController();
   final _amountFocus = FocusNode();
-  final _categoryFocus = FocusNode();
-  final _paymentFocus = FocusNode();
-  final _refundFocus = FocusNode();
-  final _dateFocus = FocusNode();
+
   final _memoFocus = FocusNode();
   late Future<_FormOptions> _optionsFuture;
   DateTime _date = DateTime.now();
@@ -107,33 +104,28 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   bool _saving = false;
   final _amountKey = GlobalKey();
   final _memoSectionKey = GlobalKey();
-  final _reviewKey = GlobalKey();
-  bool _reviewing = false;
-  Timer? _metricsTimer;
-  Timer? _focusTimer;
-  Animation<double>? _opening;
-  bool _focusScheduled = false;
-  bool _fieldFocused = false;
   double _keyboardInset = 0;
-  bool get _editingMemo => _memoFocus.hasFocus;
+  bool _splitting = false;
+  int _people = 0;
+  _Split? _applied;
+  String? _splitError;
+  String? _expanded;
+  bool _all = false;
+  int get _amount => parseAmount(_amountController.text) ?? 0;
+  void _update(VoidCallback change) => setState(change);
   bool _onboardingDetails = true;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    for (final node in [
-      _amountFocus,
-      _categoryFocus,
-      _paymentFocus,
-      _refundFocus,
-      _dateFocus,
-      _memoFocus,
-    ]) {
+    for (final node in [_amountFocus, _memoFocus]) {
       node.addListener(_onFieldFocusChanged);
     }
     final record = widget.record;
     if (record != null) {
+      _applied = null;
+      _expanded = null;
       _amountController.text = formatAmount(record.amount);
       _memoController.text = record.memo;
       _date = record.occurredAt;
@@ -147,17 +139,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
 
   @override
   void dispose() {
-    _metricsTimer?.cancel();
-    _focusTimer?.cancel();
-    _opening?.removeStatusListener(_onOpeningStatus);
-    for (final node in [
-      _amountFocus,
-      _categoryFocus,
-      _paymentFocus,
-      _refundFocus,
-      _dateFocus,
-      _memoFocus,
-    ]) {
+    for (final node in [_amountFocus, _memoFocus]) {
       node.removeListener(_onFieldFocusChanged);
       node.dispose();
     }
@@ -252,41 +234,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     );
   }
 
-  void _scheduleAmountFocus() {
-    if (_focusScheduled) return;
-    _focusScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final animation = ModalRoute.of(context)?.animation;
-      if (animation == null) {
-        _focusTimer = Timer(const Duration(milliseconds: 350), _focusAmount);
-      } else if (animation.isCompleted) {
-        _focusAmount();
-      } else if (animation.status == AnimationStatus.forward) {
-        _opening = animation..addStatusListener(_onOpeningStatus);
-      }
-    });
-  }
-
-  void _onOpeningStatus(AnimationStatus status) {
-    _opening?.removeStatusListener(_onOpeningStatus);
-    _opening = null;
-    if (status == AnimationStatus.completed) _focusAmount();
-  }
-
-  void _focusAmount() {
-    if (!mounted ||
-        _fieldFocused ||
-        _reviewing ||
-        _amountFocus.hasFocus ||
-        _amountKey.currentContext == null ||
-        ModalRoute.of(context)?.isCurrent == false ||
-        FocusScope.of(context).focusedChild != null) {
-      return;
-    }
-    _amountFocus.requestFocus();
-  }
-
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -304,153 +251,24 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
               if (snapshot.hasData) return _buildOnboardingForm(snapshot.data!);
               return SizedBox(
                 height: snapshot.hasError ? 320 : 280,
-                child: _optionsStatus(snapshot.hasError),
+                child: _optionsStatus(
+                  snapshot.hasError &&
+                      snapshot.connectionState == ConnectionState.done,
+                ),
               );
             }
-            return DraggableScrollableSheet(
-              expand: false,
-              initialChildSize: 0.92,
-              maxChildSize: 0.96,
-              minChildSize: 0.6,
-              builder: (context, scrollController) {
-                if (!snapshot.hasData) {
-                  return CustomScrollView(
-                    controller: scrollController,
-                    slivers: [
-                      SliverFillRemaining(
-                        hasScrollBody: false,
-                        child: _optionsStatus(
-                          snapshot.hasError &&
-                              snapshot.connectionState == ConnectionState.done,
-                        ),
-                      ),
-                    ],
-                  );
-                }
-                final options = snapshot.data!;
-                _scheduleAmountFocus();
-                final form = Form(
-                  key: _formKey,
-                  child: Column(
-                    children: [
-                      Expanded(
-                        child: SingleChildScrollView(
-                          controller: scrollController,
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      widget.record != null ? '지출 수정' : '지출 추가',
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.headlineMedium,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: '닫기',
-                                    onPressed: () => Navigator.pop(context),
-                                    icon: const Icon(Icons.close),
-                                  ),
-                                ],
-                              ),
-                              if (widget.record == null &&
-                                  (options.templates.isNotEmpty ||
-                                      options.recentExpenses.isNotEmpty)) ...[
-                                const SizedBox(height: 12),
-                                _QuickLoadSection(
-                                  options: options,
-                                  applyTemplate: _applyTemplate,
-                                  applyRecent: _applyRecent,
-                                ),
-                              ],
-                              const SizedBox(height: 20),
-                              _AmountField(
-                                amountKey: _amountKey,
-                                amountController: _amountController,
-                                amountFocus: _amountFocus,
-                                focusMemo: _focusMemo,
-                                dismissKeyboard: _dismissKeyboard,
-                              ),
-                              const SizedBox(height: 12),
-                              _MemoSection(
-                                memoSectionKey: _memoSectionKey,
-                                memoController: _memoController,
-                                memoFocus: _memoFocus,
-                                dismissKeyboard: _dismissKeyboard,
-                                addAmount: _addAmount,
-                                editingMemo: _editingMemo,
-                                showReview: _showReview,
-                                summary: _editingMemo
-                                    ? _selectionSummary(options)
-                                    : null,
-                              ),
-                              const SizedBox(height: 16),
-                              SizedBox(key: _reviewKey),
-                              _TransactionTypeSection(
-                                isRefund: _isRefund,
-                                refundBlocked: _refundBlocked,
-                                selectType: _selectType,
-                              ),
-                              const SizedBox(height: 16),
-                              _PaymentAndCategoryFields(
-                                options: options,
-                                categoryFocus: _categoryFocus,
-                                paymentFocus: _paymentFocus,
-                                categoryId: _categoryId,
-                                paymentMethodId: _paymentMethodId,
-                                dismissKeyboard: _dismissKeyboard,
-                                onCategory: (value) =>
-                                    setState(() => _categoryId = value),
-                                onPayment: (value) =>
-                                    setState(() => _paymentMethodId = value),
-                              ),
-                              if (_isRefund) ...[
-                                const SizedBox(height: 12),
-                                _RefundLink(
-                                  refundFocus: _refundFocus,
-                                  pickRefundSource: _pickRefundSource,
-                                  refundSource: _refundSource,
-                                ),
-                              ],
-                              const SizedBox(height: 12),
-                              _DateSection(
-                                dateFocus: _dateFocus,
-                                date: _date,
-                                pickDate: _pickDate,
-                                setRelativeDate: _setRelativeDate,
-                              ),
-                              const SizedBox(height: 12),
-                              if (_isRefund)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: Text(
-                                    '입력한 금액만큼 지출이 줄고 남은 예산이 늘어납니다.',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.bodySmall,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      _FormActions(
-                        reviewing: _reviewing,
-                        saving: _saving,
-                        editingMemo: _editingMemo,
-                        showReview: _showReview,
-                        focusMemo: _focusMemo,
-                        onSave: _save,
-                      ),
-                    ],
-                  ),
-                );
-                return form;
-              },
+            return ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: _splitting ? 580 : 780),
+              child: FractionallySizedBox(
+                heightFactor: .96,
+                alignment: Alignment.bottomCenter,
+                child: !snapshot.hasData
+                    ? _optionsStatus(
+                        snapshot.hasError &&
+                            snapshot.connectionState == ConnectionState.done,
+                      )
+                    : _calculator(snapshot.data!),
+              ),
             );
           },
         ),
@@ -488,21 +306,13 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   void _applyTemplate(ExpenseTemplate template) {
     _dismissKeyboard();
     setState(() {
+      _applied = null;
+      _expanded = null;
       _amountController.text = formatAmount(template.amount);
       _categoryId = template.categoryId;
       _paymentMethodId = template.paymentMethodId;
       _memoController.text = template.name;
     });
-  }
-
-  void _addAmount(int amount) {
-    final current = parseAmount(_amountController.text) ?? 0;
-    final total = current + amount;
-    if (total < current) return;
-    _amountController.text = formatAmount(total);
-    _amountController.selection = TextSelection.collapsed(
-      offset: _amountController.text.length,
-    );
   }
 
   void _setRelativeDate(int dayOffset) {
@@ -514,6 +324,8 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   void _applyRecent(TransactionRecord record) {
     _dismissKeyboard();
     setState(() {
+      _applied = null;
+      _expanded = null;
       _amountController.text = formatAmount(record.amount);
       _categoryId = record.categoryId;
       _paymentMethodId = record.paymentMethodId;
@@ -554,78 +366,33 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
 
   void _dismissKeyboard() {
     FocusManager.instance.primaryFocus?.unfocus();
-    if (mounted) setState(() => _reviewing = true);
   }
 
   void _onFieldFocusChanged() {
     if (!mounted) return;
-    _fieldFocused = true;
-    if (_amountFocus.hasFocus || _memoFocus.hasFocus) {
-      setState(() => _reviewing = false);
-      _revealEditingField();
-    } else {
-      setState(() {});
+    setState(() {});
+    if (_memoFocus.hasFocus || _amountFocus.hasFocus) {
+      _reveal(_memoFocus.hasFocus ? _memoSectionKey : _amountKey);
     }
   }
 
   @override
   void didChangeMetrics() {
     final inset = View.of(context).viewInsets.bottom;
-    if (_keyboardInset > 0 && inset == 0 && !_reviewing) {
-      _dismissKeyboard();
-      setState(() => _reviewing = true);
-    }
+    if (_keyboardInset > 0 && inset == 0) _dismissKeyboard();
     _keyboardInset = inset;
-    if (widget.onboarding) {
-      _revealCurrentField();
-      return;
-    }
-    _metricsTimer?.cancel();
-    _metricsTimer = Timer(const Duration(milliseconds: 90), () {
-      if (!mounted) return;
-      _revealCurrentField(animate: false);
-      WidgetsBinding.instance.scheduleFrame();
-    });
-  }
-
-  void _revealCurrentField({bool animate = true}) {
-    if (_reviewing) {
-      _reveal(_reviewKey, animate: animate);
-    } else {
-      _revealEditingField(animate: animate);
+    if (inset > 0 && (_memoFocus.hasFocus || _amountFocus.hasFocus)) {
+      _reveal(_memoFocus.hasFocus ? _memoSectionKey : _amountKey);
     }
   }
 
-  void _revealEditingField({bool animate = true}) {
-    if (_reviewing) return;
-    _reveal(_editingMemo ? _memoSectionKey : _amountKey, animate: animate);
-  }
-
-  void _reveal(GlobalKey key, {bool animate = true}) {
+  void _reveal(GlobalKey key) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      // A focus change or keyboard dismissal can supersede a queued scroll.
-      if ((key == _reviewKey) != _reviewing) return;
       final target = key.currentContext;
-      if (target == null) return;
-      Scrollable.ensureVisible(
-        target,
-        alignment: 0.05,
-        duration: animate ? const Duration(milliseconds: 200) : Duration.zero,
-        curve: Curves.easeOut,
-      );
+      if (mounted && target != null) {
+        Scrollable.ensureVisible(target, alignment: .1);
+      }
     });
-  }
-
-  void _focusMemo() {
-    _memoFocus.requestFocus();
-    _reveal(_memoSectionKey);
-  }
-
-  void _showReview() {
-    _dismissKeyboard();
-    setState(() => _reviewing = true);
-    _reveal(_reviewKey);
   }
 
   String _selectionSummary(_FormOptions options) {
@@ -663,11 +430,14 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     setState(() {
       _refundBlocked = blocked;
       _isRefund = refund && !blocked;
+      if (_isRefund) _applied = null;
     });
   }
 
   Future<void> _save() async {
-    if (_saving || !_formKey.currentState!.validate()) {
+    if (_saving) return;
+    if (!_formKey.currentState!.validate()) {
+      if (!widget.onboarding && _amount == 0) _reveal(_amountKey);
       return;
     }
     final error = widget.onboarding

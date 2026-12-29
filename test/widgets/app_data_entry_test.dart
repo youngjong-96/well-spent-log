@@ -49,12 +49,12 @@ void main() {
         theme: AppTheme.light,
         settle: false,
       );
-      final sheet = find.byType(DraggableScrollableSheet);
+      final sheet = find.byType(FractionallySizedBox);
       final height = tester.getSize(sheet).height;
       expect(
         height,
         closeTo(
-          tester.renderObject<RenderBox>(sheet).constraints.maxHeight * .92,
+          tester.renderObject<RenderBox>(sheet).constraints.maxHeight * .96,
           .01,
         ),
       );
@@ -82,11 +82,11 @@ void main() {
       repository.categoryGate!.complete();
       await tester.pumpAndSettle();
       expect(tester.getSize(sheet).height, height);
-      expect(_textField('금액', tester).focusNode!.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isFalse);
     },
   );
 
-  testWidgets('amount waits for the sheet opening animation', (tester) async {
+  testWidgets('opening the sheet keeps the keyboard hidden', (tester) async {
     final repository = _FakeSpendingRepository();
     addTearDown(repository.dispose);
     await _openExpenseForm(
@@ -101,11 +101,11 @@ void main() {
       tester.element(find.byType(TransactionFormSheet)),
     )!;
     expect(route.animation!.status, AnimationStatus.forward);
-    final focus = _textField('금액', tester).focusNode!;
-    expect(focus.hasFocus, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+
     await tester.pumpAndSettle();
     expect(route.animation!.isCompleted, isTrue);
-    expect(focus.hasFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isFalse);
   });
 
   testWidgets('opening does not take focus back from memo', (tester) async {
@@ -120,7 +120,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     final memo = tester
         .widgetList<TextField>(find.byType(TextField))
-        .elementAt(1)
+        .single
         .focusNode!;
     memo.requestFocus();
     await tester.pump();
@@ -164,14 +164,27 @@ void main() {
         theme: AppTheme.light,
         record: record,
       );
-      expect(_textField('금액', tester).focusNode!.hasFocus, isTrue);
-      final dropdowns = tester
-          .widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>))
-          .toList();
-      expect(dropdowns[0].value, 2);
-      expect(dropdowns[0].items!.map((item) => item.value), [1, 9, 2]);
-      expect(dropdowns[1].value, 2);
-      expect(dropdowns[1].items!.map((item) => item.value), [1, 2]);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.text('Hidden category 2'), findsOneWidget);
+      expect(find.text('Original method'), findsOneWidget);
+      await _tap(tester, '카테고리');
+      expect(find.byType(ChoiceChip), findsNWidgets(3));
+      expect(
+        find.widgetWithText(ChoiceChip, 'Hidden category 2'),
+        findsOneWidget,
+      );
+      await _tap(tester, '데이트비용');
+      expect(find.byType(ChoiceChip), findsNothing);
+      await _tap(tester, '결제수단');
+      expect(find.byType(ChoiceChip), findsNWidgets(2));
+      expect(
+        find.widgetWithText(ChoiceChip, 'Original method'),
+        findsOneWidget,
+      );
+      await _tap(tester, '현금');
+      expect(find.byType(ChoiceChip), findsNothing);
+      expect(find.text('현금'), findsOneWidget);
+      expect(find.text('데이트비용'), findsOneWidget);
     },
   );
 
@@ -260,11 +273,12 @@ void main() {
       theme: AppTheme.light,
     );
     const amount = '9,223,372,036,854,775,807';
-    await tester.enterText(find.byType(TextFormField).first, amount);
+    await _digits(tester, amount.replaceAll(',', ''));
     final quickAdd = find.widgetWithText(OutlinedButton, '+1,000');
     await tester.ensureVisible(quickAdd);
     await tester.tap(quickAdd);
-    expect(find.text(amount), findsOneWidget);
+    await tester.pump();
+    expect(find.text('$amount원'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -302,7 +316,7 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
-      final date = find.widgetWithText(ListTile, '날짜');
+      final date = find.text('날짜');
       await tester.scrollUntilVisible(
         date,
         250,
@@ -351,23 +365,23 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(find.text('5,000'), findsOneWidget);
+    expect(find.text('5,000원'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('lunch'),
       250,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('lunch'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField).first, '7000');
-    await tester.tap(find.widgetWithText(OutlinedButton, '메모 입력'));
-    await tester.pumpAndSettle();
+    await tester.longPress(find.byIcon(Icons.backspace_outlined));
+    await tester.pump();
+    await _digits(tester, '7000');
+    expect(find.text('데이트비용'), findsOneWidget);
+    expect(find.text('현금'), findsOneWidget);
     expect(
-      find.text('데이트비용 · 현금 · ${formatShortDate(record.occurredAt)}'),
+      find.textContaining(formatShortDate(record.occurredAt)),
       findsOneWidget,
     );
-    await tester.tap(find.widgetWithText(OutlinedButton, '분류·결제 확인'));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(OutlinedButton, '메모 입력'), findsNothing);
+
     final save = find.byType(FilledButton);
     await tester.ensureVisible(save);
     await tester.tap(save);
@@ -445,18 +459,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(OutlinedButton, '+1,000'));
     await tester.tap(find.widgetWithText(OutlinedButton, '+5,000'));
-    expect(find.text('6,000'), findsOneWidget);
-    final yesterdayButton = find.widgetWithText(OutlinedButton, '어제');
-    await tester.scrollUntilVisible(
-      yesterdayButton,
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    tester.widget<OutlinedButton>(yesterdayButton).onPressed!();
     await tester.pump();
+    expect(find.text('6,000원'), findsOneWidget);
+    await _tap(tester, '어제');
     final yesterday = DateTime.now().subtract(const Duration(days: 1));
-    expect(find.text(formatShortDate(yesterday)), findsOneWidget);
-    await tester.tap(find.widgetWithText(FilledButton, '저장'));
+    expect(find.textContaining(formatShortDate(yesterday)), findsOneWidget);
+
+    await tester.tap(_saveButton);
     await tester.pumpAndSettle();
 
     expect(find.byType(TransactionFormSheet), findsOneWidget);
@@ -495,24 +504,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    final amountField = find.byType(TextFormField).first;
-    await tester.enterText(amountField, '12000');
-    await tester.showKeyboard(amountField);
-    expect(tester.testTextInput.isVisible, isTrue);
+    await _digits(tester, '12000');
+    expect(tester.testTextInput.isVisible, isFalse);
+    await _tap(tester, '카테고리');
 
-    final categoryField = find.byWidgetPredicate(
-      (widget) =>
-          widget is DropdownButtonFormField<int> &&
-          widget.decoration.labelText == '카테고리',
-    );
-    await tester.tap(find.widgetWithText(OutlinedButton, '메모 입력'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.widgetWithText(OutlinedButton, '분류·결제 확인'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(categoryField);
     await tester.pump();
     expect(tester.testTextInput.isVisible, isFalse);
     expect(find.text('데이트비용'), findsOneWidget);
@@ -522,7 +517,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(tester.takeException(), isNull);
 
-    final saveButton = find.widgetWithText(FilledButton, '저장');
+    final saveButton = _saveButton;
     expect(
       find.descendant(
         of: find.byType(SingleChildScrollView),
@@ -537,6 +532,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(repository.savedTransactions, hasLength(1));
+    expect(repository.savedTransactions.single.categoryId, 9);
+    expect(repository.savedTransactions.single.amount, 12000);
     expect(find.text('저장했어요'), findsOneWidget);
     expect(find.text('저장 취소'), findsOneWidget);
     _expectUndoSnackBar(tester);
@@ -621,7 +618,7 @@ void main() {
     });
   }
 
-  testWidgets('단계 안내로 메모와 확인을 오가고 언제든 저장한다', (tester) async {
+  testWidgets('키패드와 메모를 오가고 저장한다', (tester) async {
     final repository = _FakeSpendingRepository();
     addTearDown(repository.dispose);
     await _openExpenseForm(
@@ -629,25 +626,26 @@ void main() {
       repository: repository,
       theme: AppTheme.light,
     );
-    await tester.enterText(find.byType(TextFormField).first, '5000');
-    await tester.tap(find.widgetWithText(OutlinedButton, '메모 입력'));
+    await _digits(tester, '41');
+    await tester.tap(find.byIcon(Icons.backspace_outlined));
+    await tester.pump();
+    expect(find.text('4원'), findsOneWidget);
+    await _digits(tester, '000');
+    await _tap(tester, '+1,000');
+    expect(find.text('5,000원'), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.byType(TextFormField));
     await tester.pumpAndSettle();
+
     expect(_textField('어떤 지출인가요?', tester).focusNode!.hasFocus, isTrue);
-    expect(find.text('식비 · 현금 · 오늘'), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, '분류·결제 확인'));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isFalse);
-    expect(find.widgetWithText(OutlinedButton, '메모 입력'), findsNothing);
-    final save = find.widgetWithText(FilledButton, '저장');
+
+    final save = _saveButton;
     expect(tester.getSize(save).width, greaterThan(500));
-    _textField('금액', tester).focusNode!.requestFocus();
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(OutlinedButton, '메모 입력'), findsOneWidget);
-    await tester.testTextInput.receiveAction(TextInputAction.next);
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(OutlinedButton, '분류·결제 확인'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('transaction-summary')));
-    await tester.pumpAndSettle();
+    expect(find.text('÷ 나누기'), findsOneWidget);
+
     await tester.tap(save);
     await tester.pumpAndSettle();
     expect(repository.savedTransactions.single.amount, 5000);
@@ -677,10 +675,10 @@ void main() {
       ),
     );
     final memo = tester
-        .widget<TextFormField>(find.byType(TextFormField).at(1))
+        .widget<TextFormField>(find.byType(TextFormField))
         .controller!;
     expect(memo.text, ' lun ');
-    await tester.enterText(find.byType(TextFormField).at(1), ' DINNER ');
+    await tester.enterText(find.byType(TextFormField), ' DINNER ');
     await tester.pumpAndSettle();
     expect(memo.text, ' DINNER ');
     expect(tester.takeException(), isNull);
@@ -694,19 +692,17 @@ void main() {
       repository: repository,
       theme: AppTheme.light,
     );
-    final memo = find.byType(TextFormField).at(1);
+    final memo = find.byType(TextFormField);
     expect(
       tester.getTopLeft(memo).dy,
-      greaterThan(tester.getTopLeft(find.byType(TextFormField).first).dy),
+      greaterThan(tester.getTopLeft(find.text('금액')).dy),
     );
     expect(
       tester.getTopLeft(memo).dy,
-      lessThan(
-        tester.getTopLeft(find.byType(DropdownButtonFormField<int>).first).dy,
-      ),
+      lessThan(tester.getTopLeft(find.text('카테고리')).dy),
     );
     expect(_textField('어떤 지출인가요?', tester).maxLength, 80);
-    await tester.enterText(find.byType(TextFormField).first, '12000');
+    await _digits(tester, '12000');
     await tester.enterText(memo, List.filled(81, '가').join());
     expect(_textField('어떤 지출인가요?', tester).controller!.text.length, 80);
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -714,11 +710,11 @@ void main() {
     expect(repository.savedTransactions, isEmpty);
     expect(find.byType(TransactionFormSheet), findsOneWidget);
     await tester.enterText(memo, '');
-    await tester.tap(find.widgetWithText(FilledButton, '저장'));
+    await tester.tap(_saveButton);
     await tester.pumpAndSettle();
     expect(repository.savedTransactions.single.memo, isEmpty);
   });
-  testWidgets('키보드 위에서 입력 필드와 요약이 보이고 메모 단계에서도 저장한다', (tester) async {
+  testWidgets('키보드 위에서 메모와 저장 버튼이 보이고 메모 단계에서도 저장한다', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 850);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -731,31 +727,26 @@ void main() {
       repository: repository,
       theme: AppTheme.dark,
     );
+    await _digits(tester, '5000');
+    await _tap(tester, '+1,000');
+    final memo = find.byType(TextFormField);
+    await tester.tap(memo);
+    await tester.pumpAndSettle();
     for (final inset in [80.0, 160.0, 240.0, 320.0]) {
       tester.view.viewInsets = FakeViewPadding(bottom: inset);
       await tester.pump(const Duration(milliseconds: 16));
     }
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
-    final save = find.widgetWithText(FilledButton, '저장');
-    final amount = find.byType(TextFormField).first;
+    final save = _saveButton;
     expect(tester.getBottomRight(save).dy, lessThanOrEqualTo(530));
-    expect(
-      tester.getBottomRight(amount).dy,
-      lessThan(tester.getTopLeft(save).dy),
-    );
-    await tester.enterText(amount, '5000');
-    await tester.tap(find.widgetWithText(OutlinedButton, '메모 입력'));
-    await tester.pumpAndSettle();
-    final memo = find.byType(TextFormField).at(1);
-    final summary = find.byKey(const ValueKey('transaction-summary'));
     expect(tester.getTopLeft(memo).dy, greaterThanOrEqualTo(0));
     expect(
-      tester.getBottomRight(summary).dy,
+      tester.getBottomRight(memo).dy,
       lessThan(tester.getTopLeft(save).dy),
     );
-    await tester.tap(find.widgetWithText(OutlinedButton, '+1,000'));
-    await tester.pumpAndSettle();
+    expect(find.text('÷ 나누기'), findsNothing);
+
     expect(_textField('어떤 지출인가요?', tester).focusNode!.hasFocus, isTrue);
     await tester.enterText(memo, '커피');
     await tester.tap(save);
@@ -824,10 +815,9 @@ void main() {
       }
 
       if (!editing) {
-        await tester.enterText(find.byType(TextField).first, '1000');
-        await tap('메모 입력');
-        await tap('분류·결제 확인');
-        await tap('환불/취소');
+        await _digits(tester, '1000');
+
+        await tap('환불');
         await tap('선택 안 함');
         expect(find.text('교통'), findsOneWidget);
         expect(find.widgetWithText(ListTile, '지난 커피'), findsNothing);
@@ -857,7 +847,8 @@ void main() {
       if (!editing) {
         await tap('선택 안 함');
         await tap('교통');
-        await tap('저장');
+        await tester.tap(_saveButton);
+        await tester.pumpAndSettle();
         expect(repository.savedTransactions.single.refundedExpenseId, 8);
       }
       expect(tester.takeException(), isNull);
@@ -893,10 +884,11 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap('환불/취소');
+      await tap('환불');
       if (linkedAtSave) {
         repository.transactions = [refund];
-        await tap('저장');
+        await tester.tap(_saveButton);
+        await tester.pumpAndSettle();
       }
       expect(
         find.textContaining('이 지출에 연결된 환불이 있어 환불로 바꿀 수 없어요.'),
@@ -909,7 +901,8 @@ void main() {
         {false},
       );
       expect(repository.updatedDrafts, isEmpty);
-      await tap('저장');
+      await tester.tap(_saveButton);
+      await tester.pumpAndSettle();
       expect(repository.updatedDrafts.single.type, RecordType.expense);
     });
   }
@@ -951,10 +944,10 @@ void main() {
     expect(find.widgetWithText(ListTile, old.memo), findsNothing);
   });
 
-  testWidgets('좁은 화면과 큰 글자에서도 단계 안내와 저장이 겹치지 않는다', (tester) async {
+  testWidgets('좁은 화면과 큰 글자에서도 키패드와 저장이 겹치지 않는다', (tester) async {
     final repository = _FakeSpendingRepository();
     addTearDown(repository.dispose);
-    await tester.binding.setSurfaceSize(const Size(360, 800));
+    await tester.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await _openExpenseForm(
       tester,
@@ -963,10 +956,118 @@ void main() {
       textScale: 2,
     );
 
-    expect(find.widgetWithText(OutlinedButton, '메모 입력'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, '저장'), findsOneWidget);
+    expect(find.text('÷ 나누기'), findsOneWidget);
+    expect(_saveButton, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'split rejects zero shares and keeps the memo after a manual change',
+    (tester) async {
+      final repository = _FakeSpendingRepository();
+      addTearDown(repository.dispose);
+      await _openExpenseForm(
+        tester,
+        repository: repository,
+        theme: AppTheme.light,
+      );
+      await _digits(tester, '9');
+      await _tap(tester, '÷ 나누기');
+      await _digits(tester, '102');
+      expect(find.text('총 9원 ÷ 10명'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '적용하기'))
+            .onPressed,
+        isNull,
+      );
+      expect(tester.widget<FilledButton>(_saveButton).onPressed, isNull);
+      await _tap(tester, '취소');
+      expect(find.text('9원'), findsOneWidget);
+      await _tap(tester, '÷ 나누기');
+      await _digits(tester, '3');
+      await _tap(tester, '적용하기');
+      expect(find.text('총 9원 ÷ 3명'), findsOneWidget);
+      await _digits(tester, '0');
+      expect(find.text('총 9원 ÷ 3명'), findsNothing);
+      await _tap(tester, '환불');
+      expect(find.text('÷ 나누기'), findsNothing);
+      await tester.tap(_saveButton);
+      await tester.pumpAndSettle();
+      final draft = repository.savedTransactions.single;
+      expect(draft.amount, 30);
+      expect(draft.memo, '총 9원 · 3명');
+      expect(draft.type, RecordType.refund);
+    },
+  );
+  for (final scenario in ['save', 'restore', 'limit']) {
+    testWidgets('split bill $scenario', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repository = _FakeSpendingRepository();
+      addTearDown(repository.dispose);
+      await _openExpenseForm(
+        tester,
+        repository: repository,
+        theme: AppTheme.light,
+      );
+      await tester.tap(_saveButton);
+      await tester.pumpAndSettle();
+      expect(find.text('1원 이상 입력해 주세요.'), findsOneWidget);
+      await _digits(tester, scenario == 'save' ? '48000' : '10000');
+      final memo = scenario == 'limit' ? '가' * 80 : '팀 회식';
+      await tester.enterText(find.byType(TextFormField), memo);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await _tap(tester, '÷ 나누기');
+      await _digits(tester, '01');
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '적용하기'))
+            .onPressed,
+        isNull,
+      );
+      await tester.tap(find.byIcon(Icons.backspace_outlined));
+      await tester.pump();
+      await _digits(tester, scenario == 'save' ? '4' : '3');
+      if (scenario != 'save') {
+        expect(find.textContaining('나머지 1원'), findsOneWidget);
+      }
+      await _tap(tester, '적용하기');
+      if (scenario == 'limit') {
+        expect(find.textContaining('메모를 줄여 주세요'), findsOneWidget);
+        await _tap(tester, '취소');
+      } else if (scenario == 'restore') {
+        expect(find.text('3,333원'), findsOneWidget);
+        await _tap(tester, '수정');
+        await _digits(tester, '2');
+        await _tap(tester, '적용하기');
+        expect(find.text('팀 회식 · 총 10,000원 · 2명'), findsOneWidget);
+        await _tap(tester, '취소');
+      }
+      await tester.tap(_saveButton);
+      await tester.pumpAndSettle();
+      final draft = repository.savedTransactions.single;
+      expect(draft.amount, scenario == 'save' ? 12000 : 10000);
+      expect(draft.memo, scenario == 'save' ? '팀 회식 · 총 48,000원 · 4명' : memo);
+    });
+  }
+}
+
+Finder get _saveButton => find.byKey(const ValueKey('transaction-save'));
+Future<void> _tap(WidgetTester tester, String label) async {
+  final target = find.text(label).last;
+  await tester.ensureVisible(target);
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.tap(target);
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
+Future<void> _digits(WidgetTester tester, String digits) async {
+  for (final digit in digits.split('')) {
+    await tester.tap(find.text(digit).last);
+    await tester.pump();
+  }
+  await tester.pump(const Duration(milliseconds: 350));
 }
 
 void _expectUndoSnackBar(WidgetTester tester) {

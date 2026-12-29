@@ -37,14 +37,15 @@ class _QuickLoadSection extends StatelessWidget {
           () => applyRecent(record),
         ),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Row(
       children: [
-        Text('빠른 불러오기', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(children: children),
+        Text('빠른 불러오기', style: Theme.of(context).textTheme.labelLarge),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: children),
+          ),
         ),
       ],
     );

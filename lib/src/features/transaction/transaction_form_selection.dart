@@ -1,149 +1,152 @@
 part of 'transaction_form_sheet.dart';
 
-class _TransactionTypeSection extends StatelessWidget {
-  const _TransactionTypeSection({
-    required this.isRefund,
-    required this.refundBlocked,
-    required this.selectType,
-  });
-  final bool isRefund;
-  final bool refundBlocked;
-  final ValueChanged<bool> selectType;
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(
-              value: false,
-              icon: Icon(Icons.payments_outlined),
-              label: Text('일반 지출'),
-            ),
-            ButtonSegment(
-              value: true,
-              icon: Icon(Icons.replay_outlined),
-              label: Text('환불/취소'),
-            ),
-          ],
-          selected: {isRefund},
-          onSelectionChanged: (selection) {
-            selectType(selection.first);
-          },
-        ),
-        if (refundBlocked)
-          const Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: Text(
-              '이 지출에 연결된 환불이 있어 환불로 바꿀 수 없어요. '
-              '최근 삭제에 있는 환불도 포함돼요. 연결된 환불에서 원 지출 연결을 먼저 해제해 주세요.',
-            ),
-          ),
-      ],
-    );
-  }
-}
+extension _Choices on _TransactionFormSheetState {
+  Widget _selectionRows(_FormOptions options) {
+    final categories = {for (final c in options.categories) c.id: c};
+    Widget? badge(int? id) {
+      final c = categories[id];
+      return c == null
+          ? null
+          : CategoryIconBadge(
+              name: c.name,
+              colorHex: c.colorHex,
+              size: 24,
+              radius: 7,
+            );
+    }
 
-class _PaymentAndCategoryFields extends StatelessWidget {
-  const _PaymentAndCategoryFields({
-    required this.options,
-    required this.categoryFocus,
-    required this.paymentFocus,
-    required this.categoryId,
-    required this.paymentMethodId,
-    required this.dismissKeyboard,
-    required this.onCategory,
-    required this.onPayment,
-  });
-  final _FormOptions options;
-  final FocusNode categoryFocus;
-  final FocusNode paymentFocus;
-  final int? categoryId;
-  final int? paymentMethodId;
-  final VoidCallback dismissKeyboard;
-  final ValueChanged<int?> onCategory;
-  final ValueChanged<int?> onPayment;
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DropdownButtonFormField<int>(
-          isExpanded: true,
-          focusNode: categoryFocus,
-          initialValue: categoryId,
-          decoration: const InputDecoration(labelText: '카테고리'),
-          items: [
-            for (final category in options.categories)
-              DropdownMenuItem(
-                value: category.id,
+    Widget row(
+      String label,
+      int? selected,
+      Map<int, String> items,
+      int limit,
+      ValueChanged<int> select,
+      String? Function(int?) validate, {
+      bool icons = false,
+    }) {
+      final open = _expanded == label;
+      final ids = items.keys.take(_all ? items.length : limit).toList();
+      if (selected != null &&
+          items.containsKey(selected) &&
+          !ids.contains(selected)) {
+        ids.last = selected;
+      }
+      return FormField<int>(
+        validator: (_) => validate(selected),
+        builder: (field) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              onTap: () {
+                _dismissKeyboard();
+                _update(() {
+                  _expanded = open ? null : label;
+                  _all = false;
+                });
+                if (!open) _revealRow(field.context);
+              },
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
                 child: Row(
                   children: [
-                    CategoryIconBadge(
-                      name: category.name,
-                      colorHex: category.colorHex,
-                      size: 28,
-                      radius: 8,
-                    ),
-                    const SizedBox(width: 8),
+                    Text(label),
+                    const SizedBox(width: 10),
                     Expanded(
-                      child: Text(
-                        category.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (icons) ...[
+                            badge(selected) ?? const SizedBox(),
+                            const SizedBox(width: 6),
+                          ],
+                          Flexible(
+                            child: Text(
+                              items[selected] ?? '선택',
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    Icon(open ? Icons.expand_less : Icons.chevron_right),
                   ],
                 ),
               ),
-          ],
-          onTap: dismissKeyboard,
-          onChanged: onCategory,
-          validator: validateTransactionCategory,
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          isExpanded: true,
-          focusNode: paymentFocus,
-          initialValue: paymentMethodId,
-          decoration: const InputDecoration(
-            labelText: '결제수단',
-            prefixIcon: Icon(Icons.credit_card_outlined),
-          ),
-          items: [
-            for (final method in options.methods)
-              DropdownMenuItem(
-                value: method.id,
-                child: Text(
-                  method.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+            ),
+            if (field.hasError && selected == null) Text(field.errorText!),
+            if (open)
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (final id in ids)
+                    ChoiceChip(
+                      showCheckmark: false,
+                      avatar: icons ? badge(id) : null,
+                      label: Text(items[id]!, overflow: TextOverflow.ellipsis),
+                      selected: id == selected,
+                      onSelected: (_) => _update(() {
+                        select(id);
+                        _expanded = null;
+                      }),
+                    ),
+                  if (ids.length < items.length)
+                    ActionChip(
+                      label: const Text('전체 보기'),
+                      onPressed: () => _update(() => _all = true),
+                    ),
+                ],
               ),
           ],
-          onTap: dismissKeyboard,
-          onChanged: onPayment,
-          validator: validateTransactionPayment,
         ),
+      );
+    }
+
+    return Column(
+      children: [
+        row(
+          '카테고리',
+          _categoryId,
+          {for (final c in options.categories) c.id: c.name},
+          8,
+          (id) => _categoryId = id,
+          validateTransactionCategory,
+          icons: true,
+        ),
+        const Divider(height: 1),
+        row(
+          '결제수단',
+          _paymentMethodId,
+          {for (final m in options.methods) m.id: m.name},
+          6,
+          (id) => _paymentMethodId = id,
+          validateTransactionPayment,
+        ),
+        const Divider(height: 1),
       ],
     );
+  }
+
+  void _revealRow(BuildContext target) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (target.mounted) Scrollable.ensureVisible(target);
+    });
   }
 }
 
 class _RefundLink extends StatelessWidget {
   const _RefundLink({
-    required this.refundFocus,
     required this.pickRefundSource,
     required this.refundSource,
   });
-  final FocusNode refundFocus;
+
   final VoidCallback pickRefundSource;
   final TransactionRecord? refundSource;
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      focusNode: refundFocus,
       onTap: pickRefundSource,
       child: InputDecorator(
         decoration: InputDecoration(
