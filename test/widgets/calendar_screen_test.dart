@@ -13,6 +13,65 @@ void main() {
   setUpAll(() => initializeDateFormatting('ko_KR'));
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
+  testWidgets('무지출은 환불만 있는 날을 포함하고 지출과 미래 날짜를 제외한다', (tester) async {
+    var now = DateTime(2026, 12, 5, 23, 59, 59);
+    TransactionRecord record(int id, int day, RecordType type) =>
+        TransactionRecord(
+          id: id,
+          type: type,
+          occurredAt: DateTime(2026, 12, day),
+          amount: 100,
+          memo: '',
+        );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          clockProvider.overrideWithValue(() => now),
+          monthTransactionsProvider.overrideWith(
+            (ref, month) async => month == DateTime(2026, 12)
+                ? [
+                    record(1, 2, RecordType.refund),
+                    record(2, 3, RecordType.expense),
+                    record(3, 4, RecordType.expense),
+                    record(4, 4, RecordType.refund),
+                  ]
+                : [],
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const Scaffold(body: CalendarScreen()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('이번 달 무지출 3일'), findsOneWidget);
+    expect(find.text(formatAmount(-100)), findsWidgets);
+    for (var day = 1; day <= 6; day++) {
+      final mark = find.descendant(
+        of: find.widgetWithText(InkWell, '$day'),
+        matching: find.byIcon(Icons.check_rounded),
+      );
+      expect(mark, [1, 2, 5].contains(day) ? findsOneWidget : findsNothing);
+    }
+    now = DateTime(2026, 12, 6);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('이번 달 무지출 4일'), findsOneWidget);
+    await tester.tap(find.byTooltip('다음 달'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('무지출'), findsNothing);
+    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    now = DateTime(2027, 1, 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('이번 달 무지출 1일'), findsOneWidget);
+    await tester.tap(find.byTooltip('이전 달'));
+    await tester.pumpAndSettle();
+    expect(find.text('12월 무지출 29일'), findsOneWidget);
+  });
+
   for (final dark in [false, true]) {
     testWidgets('주별 합계 표시와 숨기기 (${dark ? 'dark' : 'light'})', (tester) async {
       await tester.pumpWidget(
@@ -104,6 +163,14 @@ void main() {
         overrides: [
           monthTransactionsProvider.overrideWith(
             (ref, _) async => [
+              TransactionRecord(
+                id: 2,
+                type: RecordType.refund,
+                occurredAt: DateTime(2024, 2, 22),
+                amount: 12345678,
+                memo: '',
+                categoryColorHex: '#84B6E2',
+              ),
               TransactionRecord(
                 id: 1,
                 type: RecordType.expense,

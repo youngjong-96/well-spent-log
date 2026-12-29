@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -27,14 +29,46 @@ class CalendarScreen extends ConsumerStatefulWidget {
   ConsumerState<CalendarScreen> createState() => _CalendarScreenState();
 }
 
-class _CalendarScreenState extends ConsumerState<CalendarScreen> {
+class _CalendarScreenState extends ConsumerState<CalendarScreen>
+    with WidgetsBindingObserver {
+  Timer? _midnightTimer;
+
+  void _scheduleMidnight() {
+    _midnightTimer?.cancel();
+    final now = ref.read(clockProvider)();
+    final midnight = DateTime(now.year, now.month, now.day + 1);
+    _midnightTimer = Timer(midnight.difference(now), _refreshDate);
+  }
+
+  void _refreshDate() {
+    ref.read(currentDateProvider.notifier).refresh();
+    _scheduleMidnight();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshDate();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnightTimer?.cancel();
+    super.dispose();
+  }
+
   late DateTime _month;
   late DateTime _selectedDate;
 
   @override
   void initState() {
     super.initState();
-    final today = DateTime.now();
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleMidnight();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(currentDateProvider.notifier).refresh();
+    });
+    final today = ref.read(clockProvider)();
     _month = widget.month == null
         ? DateTime(today.year, today.month)
         : DateTime(widget.month!.year, widget.month!.month);
@@ -57,7 +91,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   @override
   Widget build(BuildContext context) {
     final transactions = ref.watch(monthTransactionsProvider(_month));
+    final currentDate = ref.watch(currentDateProvider);
     return transactions.when(
+      skipLoadingOnRefresh: false,
       loading: () => const Center(child: CircularProgressIndicator()),
       error: (error, stackTrace) => _CalendarError(
         onRetry: () => ref.invalidate(monthTransactionsProvider(_month)),
@@ -117,6 +153,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 sliver: SliverToBoxAdapter(
                   child: _MonthCalendar(
+                    currentDate: currentDate,
                     month: _month,
                     selectedDate: _selectedDate,
                     records: records,
@@ -183,7 +220,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   }
 
   void _goToday() {
-    final today = DateTime.now();
+    final today = ref.read(clockProvider)();
     setState(() {
       _month = DateTime(today.year, today.month);
       _selectedDate = DateTime(today.year, today.month, today.day);
@@ -204,12 +241,14 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
 class _MonthCalendar extends StatelessWidget {
   const _MonthCalendar({
     required this.month,
+    required this.currentDate,
     required this.selectedDate,
     required this.records,
     required this.onDateSelected,
   });
 
   final DateTime month;
+  final DateTime currentDate;
   final DateTime selectedDate;
   final List<TransactionRecord> records;
   final ValueChanged<DateTime> onDateSelected;
@@ -218,12 +257,38 @@ class _MonthCalendar extends StatelessWidget {
   Widget build(BuildContext context) {
     final firstDayOffset = DateTime(month.year, month.month).weekday % 7;
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final isCurrentMonth = DateUtils.isSameMonth(month, currentDate);
+    final lastDay = isCurrentMonth
+        ? currentDate.day
+        : month.isBefore(currentDate)
+        ? daysInMonth
+        : 0;
+    final expenseDays = {
+      for (final record in records)
+        if (record.type == RecordType.expense) record.occurredAt.day,
+    };
+    final noSpendDays = {
+      for (var day = 1; day <= lastDay; day++)
+        if (!expenseDays.contains(day)) day,
+    };
+    final monthLabel = isCurrentMonth ? '이번 달' : '${month.month}월';
     const weekdays = ['일', '월', '화', '수', '목', '금', '토'];
     final dayStyle = Theme.of(context).textTheme.bodyMedium;
     final fontSize = dayStyle?.fontSize ?? 14;
     final scale = MediaQuery.textScalerOf(context).scale(fontSize) / fontSize;
     return Column(
       children: [
+        if (lastDay > 0)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Text(
+                '$monthLabel 무지출 ${noSpendDays.length}일',
+                style: Theme.of(context).textTheme.labelLarge,
+              ),
+            ),
+          ),
         Row(
           children: [
             for (var index = 0; index < 7; index++)
@@ -284,10 +349,11 @@ class _MonthCalendar extends StatelessWidget {
                 .take(3)
                 .toList();
             final selected = DateUtils.isSameDay(date, selectedDate);
-            final today = DateUtils.isSameDay(date, DateTime.now());
+            final today = DateUtils.isSameDay(date, currentDate);
+            final noSpend = noSpendDays.contains(day);
             return Semantics(
               label:
-                  '$day일, 지출 ${formatWon(expenseAmount)}, 기록 ${dayRecords.length}건',
+                  '$day일, 지출 ${formatWon(expenseAmount)}, 기록 ${dayRecords.length}건${noSpend ? ', 무지출' : ''}',
               button: true,
               selected: selected,
               child: InkWell(
@@ -314,14 +380,25 @@ class _MonthCalendar extends StatelessWidget {
                     children: [
                       FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: Text(
-                          '$day',
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(
-                                fontWeight: selected || today
-                                    ? FontWeight.w700
-                                    : FontWeight.w400,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '$day',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    fontWeight: selected || today
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
+                                  ),
+                            ),
+                            if (noSpend)
+                              Icon(
+                                Icons.check_rounded,
+                                size: 13,
+                                color: Theme.of(context).colorScheme.primary,
                               ),
+                          ],
                         ),
                       ),
                       const SizedBox(height: 3),
@@ -405,7 +482,7 @@ class _WeeklyTotals extends ConsumerWidget {
     final total = weeks.fold<int>(0, (sum, week) => sum + week.amount);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final today = DateTime.now();
+    final today = ref.read(clockProvider)();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
