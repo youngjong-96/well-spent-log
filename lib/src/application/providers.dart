@@ -146,14 +146,6 @@ final homeSummaryProvider = FutureProvider<HomeSummary>((ref) async {
   return ref.watch(financeRepositoryProvider).getHomeSummary(today);
 });
 
-final categoryMemoSuggestionsProvider = FutureProvider.autoDispose
-    .family<List<String>, int>((ref, categoryId) {
-      ref.watch(dataRevisionProvider);
-      return ref
-          .watch(financeRepositoryProvider)
-          .listCategoryMemoSuggestions(categoryId);
-    });
-
 final categoriesProvider = FutureProvider<List<SpendingCategory>>((ref) async {
   ref.watch(dataRevisionProvider);
   return ref.watch(financeRepositoryProvider).listCategories();
