@@ -145,7 +145,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       ),
       floatingActionButton: QuickEntryFab(
         key: _fabCoachKey,
-        onPressed: () => _showExpenseSheet(context),
+        onPressed: () => _openExpensePage(context),
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: BottomAppBar(
@@ -215,16 +215,12 @@ class _AppShellState extends ConsumerState<AppShell> {
     setState(() => _selectedIndex = 1);
   }
 
-  Future<void> _showExpenseSheet(BuildContext context) async {
+  Future<void> _openExpensePage(BuildContext context) async {
     _dismissHint();
     late int savedAmount;
-    final transactionId = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: false,
-      builder: (context) =>
-          TransactionFormSheet(onAmountSaved: (amount) => savedAmount = amount),
+    final transactionId = await TransactionFormSheet.open(
+      context,
+      onAmountSaved: (amount) => savedAmount = amount,
     );
     if (!context.mounted || transactionId == null) {
       return;

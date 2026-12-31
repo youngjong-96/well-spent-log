@@ -37,56 +37,54 @@ void main() {
 
   setUpAll(() => initializeDateFormatting('ko_KR'));
 
-  testWidgets(
-    'loading, failure, retry and form share the initial sheet height',
-    (tester) async {
-      final repository = _FakeSpendingRepository()
-        ..categoryGate = Completer<void>();
-      addTearDown(repository.dispose);
-      await _openExpenseForm(
-        tester,
-        repository: repository,
-        theme: AppTheme.light,
-        settle: false,
-      );
-      final sheet = find.byType(FractionallySizedBox);
-      final height = tester.getSize(sheet).height;
-      expect(
-        height,
-        closeTo(
-          tester.renderObject<RenderBox>(sheet).constraints.maxHeight * .96,
-          .01,
-        ),
-      );
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(
-        repository.started,
-        unorderedEquals([
-          'categories',
-          'methods',
-          'templates',
-          'recent',
-          'selection',
-        ]),
-      );
-      await tester.pump(const Duration(milliseconds: 500));
-      repository.categoryGate!.completeError(StateError('load failed'));
-      await tester.pumpAndSettle();
-      expect(find.text('입력 정보를 불러오지 못했어요.'), findsOneWidget);
-      expect(tester.getSize(sheet).height, height);
-      expect(tester.testTextInput.isVisible, isFalse);
-      repository.categoryGate = Completer<void>();
-      await tester.tap(find.text('다시 시도'));
-      await tester.pump();
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      repository.categoryGate!.complete();
-      await tester.pumpAndSettle();
-      expect(tester.getSize(sheet).height, height);
-      expect(tester.testTextInput.isVisible, isFalse);
-    },
-  );
+  testWidgets('loading, failure, retry and form share the full page height', (
+    tester,
+  ) async {
+    final repository = _FakeSpendingRepository()
+      ..categoryGate = Completer<void>();
+    addTearDown(repository.dispose);
+    await _openExpenseForm(
+      tester,
+      repository: repository,
+      theme: AppTheme.light,
+      settle: false,
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    final sheet = find.byType(TransactionFormSheet);
+    final height = tester.getSize(sheet).height;
+    expect(
+      height,
+      tester.view.physicalSize.height / tester.view.devicePixelRatio,
+    );
+    expect(ModalRoute.of(tester.element(sheet)), isA<MaterialPageRoute<int>>());
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(
+      repository.started,
+      unorderedEquals([
+        'categories',
+        'methods',
+        'templates',
+        'recent',
+        'selection',
+      ]),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    repository.categoryGate!.completeError(StateError('load failed'));
+    await tester.pumpAndSettle();
+    expect(find.text('입력 정보를 불러오지 못했어요.'), findsOneWidget);
+    expect(tester.getSize(sheet).height, height);
+    expect(tester.testTextInput.isVisible, isFalse);
+    repository.categoryGate = Completer<void>();
+    await tester.tap(find.text('다시 시도'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    repository.categoryGate!.complete();
+    await tester.pumpAndSettle();
+    expect(tester.getSize(sheet).height, height);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
 
-  testWidgets('opening the sheet keeps the keyboard hidden', (tester) async {
+  testWidgets('opening the page keeps the keyboard hidden', (tester) async {
     final repository = _FakeSpendingRepository();
     addTearDown(repository.dispose);
     await _openExpenseForm(
@@ -429,12 +427,7 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () => showModalBottomSheet<int>(
-                  context: context,
-                  isScrollControlled: true,
-                  useSafeArea: true,
-                  builder: (_) => const TransactionFormSheet(),
-                ),
+                onPressed: () => TransactionFormSheet.open(context),
                 child: const Text('open'),
               ),
             ),
@@ -711,7 +704,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
     final save = _saveButton;
-    expect(tester.getBottomRight(save).dy, lessThanOrEqualTo(530));
+    expect(tester.getBottomRight(save).dy, inInclusiveRange(522, 530));
     expect(tester.getTopLeft(memo).dy, greaterThanOrEqualTo(0));
     expect(
       tester.getBottomRight(memo).dy,
@@ -742,6 +735,76 @@ void main() {
   late final label =
       '${formatShortDate(old.occurredAt)} · 지난 커피 · ${formatWon(old.amount)}';
 
+  testWidgets('작은 화면에서 키보드를 닫아도 하단 버튼이 안전 영역 위에 고정된다', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+    addTearDown(tester.view.resetPadding);
+    final repo = _FakeSpendingRepository();
+    addTearDown(repo.dispose);
+    await _openExpenseForm(
+      tester,
+      repository: repo,
+      theme: AppTheme.light,
+      record: old,
+    );
+    tester.view.padding = FakeViewPadding(top: 24);
+    tester.view.viewInsets = FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(_saveButton).dy, 264);
+    expect(find.text('카테고리를 누르면 바로 저장돼요').hitTestable(), findsOneWidget);
+    tester.view.viewInsets = FakeViewPadding();
+    tester.view.padding = FakeViewPadding(top: 24, bottom: 20);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomRight(_saveButton).dy, 534);
+    expect(tester.takeException(), isNull);
+  });
+  for (final system in [true, false]) {
+    testWidgets('뒤로 가기는 상세 입력을 유지하고 첫 단계에서 닫는다 (system $system)', (
+      tester,
+    ) async {
+      final repo = _FakeSpendingRepository();
+      addTearDown(repo.dispose);
+      await _openExpenseForm(tester, repository: repo, theme: AppTheme.light);
+      Future<void> back() async {
+        if (system) {
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(find.byTooltip('뒤로 가기'));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await _digits(tester, '13000');
+      await _tap(tester, '다음');
+      await tester.enterText(find.byType(TextFormField), '점심');
+      await back();
+      expect(find.text('얼마를 썼나요?'), findsOneWidget);
+      await _tap(tester, '다음');
+      expect(find.text('점심'), findsOneWidget);
+      expect(find.text('13,000원'), findsOneWidget);
+      await back();
+      await back();
+      expect(find.byType(TransactionFormSheet), findsNothing);
+    });
+  }
+  testWidgets('수정은 상세 페이지로 열리고 X로 바로 닫힌다', (tester) async {
+    final repo = _FakeSpendingRepository();
+    addTearDown(repo.dispose);
+    await _openExpenseForm(
+      tester,
+      repository: repo,
+      theme: AppTheme.light,
+      record: old,
+    );
+    expect(find.text('어디에 썼나요?'), findsOneWidget);
+    await tester.tap(find.byTooltip('닫기'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TransactionFormSheet), findsNothing);
+    expect(repo.savedTransactions, isEmpty);
+  });
   testWidgets('금액 안내와 이전으로 닫기', (tester) async {
     final repo = _FakeSpendingRepository();
     addTearDown(repo.dispose);
@@ -1028,12 +1091,8 @@ Future<void> _openExpenseForm(
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showModalBottomSheet<int>(
-                context: context,
-                isScrollControlled: true,
-                useSafeArea: true,
-                builder: (_) => TransactionFormSheet(record: record),
-              ),
+              onPressed: () =>
+                  TransactionFormSheet.open(context, record: record),
               child: const Text('open'),
             ),
           ),

@@ -19,7 +19,7 @@ extension _Amount on _TransactionFormSheetState {
             Text(
               formatWon(_amount),
               style: TextStyle(
-                fontSize: 41,
+                fontSize: 48,
                 fontWeight: FontWeight.w800,
                 color: _amount == 0 ? _colors.outline : _colors.onSurface,
               ),

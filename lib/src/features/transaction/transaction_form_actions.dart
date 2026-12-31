@@ -54,14 +54,25 @@ extension _Steps on _TransactionFormSheetState {
     return Form(
       key: _formKey,
       child: LayoutBuilder(
-        builder: (context, bounds) => AbsorbPointer(
+        builder: (_, bounds) => AbsorbPointer(
           absorbing: _saving,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              4,
+              20,
+              MediaQuery.viewInsetsOf(context).bottom > 0 ? 4 : 14,
+            ),
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
+                    IconButton(
+                      tooltip: '뒤로 가기',
+                      onPressed: _previous,
+                      icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                    ),
                     for (final active in [true, _details])
                       Container(
                         width: 32,
@@ -105,7 +116,10 @@ extension _Steps on _TransactionFormSheetState {
                     builder: (context, box) => SingleChildScrollView(
                       key: ValueKey(_details),
                       child: ConstrainedBox(
-                        constraints: BoxConstraints(minHeight: box.maxHeight),
+                        constraints: BoxConstraints(
+                          minWidth: box.maxWidth,
+                          minHeight: box.maxHeight,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -113,7 +127,7 @@ extension _Steps on _TransactionFormSheetState {
                               const Text(
                                 '이 지출에 연결된 환불이 있어 환불로 바꿀 수 없어요. 최근 삭제에 있는 환불도 포함돼요. 연결된 환불에서 원 지출 연결을 먼저 해제해 주세요.',
                               ),
-                            const SizedBox(height: 12),
+                            SizedBox(height: _details ? 12 : 24),
                             Text(
                               _details
                                   ? (_isRefund ? '어떤 환불인가요?' : '어디에 썼나요?')

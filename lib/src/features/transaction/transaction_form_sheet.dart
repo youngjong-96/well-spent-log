@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -40,17 +41,27 @@ class TransactionFormSheet extends ConsumerStatefulWidget {
   final ValueChanged<int>? onOnboardingSaved;
   final VoidCallback? onOnboardingClose;
 
+  static Future<int?> open(
+    BuildContext context, {
+    TransactionRecord? record,
+    ValueChanged<int>? onAmountSaved,
+  }) => Navigator.of(context).push<int>(
+    MaterialPageRoute<int>(
+      fullscreenDialog: true,
+      builder: (_) =>
+          TransactionFormSheet(record: record, onAmountSaved: onAmountSaved),
+    ),
+  );
+
   static Future<int?> edit(
     BuildContext context,
     TransactionRecord record,
   ) async {
     final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
     final container = ProviderScope.containerOf(context, listen: false);
-    final transactionId = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => TransactionFormSheet(record: record),
+    final transactionId = await TransactionFormSheet.open(
+      context,
+      record: record,
     );
     if (context.mounted && transactionId != null) {
       final flow = TransactionUndoFlow(messenger);
@@ -234,41 +245,40 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
 
   @override
   Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: widget.onboarding
-              ? 0
-              : MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: FutureBuilder<_FormOptions>(
-          future: _optionsFuture,
-          builder: (context, snapshot) {
-            if (widget.onboarding) {
-              if (snapshot.hasData) return _buildOnboardingForm(snapshot.data!);
-              return SizedBox(
-                height: snapshot.hasError ? 320 : 280,
-                child: _optionsStatus(
-                  snapshot.hasError &&
-                      snapshot.connectionState == ConnectionState.done,
-                ),
+    final content = FutureBuilder<_FormOptions>(
+      future: _optionsFuture,
+      builder: (context, snapshot) {
+        if (widget.onboarding) {
+          if (snapshot.hasData) return _buildOnboardingForm(snapshot.data!);
+          return SizedBox(
+            height: snapshot.hasError ? 320 : 280,
+            child: _optionsStatus(
+              snapshot.hasError &&
+                  snapshot.connectionState == ConnectionState.done,
+            ),
+          );
+        }
+        return snapshot.hasData
+            ? _calculator(snapshot.data!)
+            : _optionsStatus(
+                snapshot.hasError &&
+                    snapshot.connectionState == ConnectionState.done,
               );
-            }
-            return ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 780),
-              child: FractionallySizedBox(
-                heightFactor: .96,
-                alignment: Alignment.bottomCenter,
-                child: !snapshot.hasData
-                    ? _optionsStatus(
-                        snapshot.hasError &&
-                            snapshot.connectionState == ConnectionState.done,
-                      )
-                    : _calculator(snapshot.data!),
-              ),
-            );
-          },
+      },
+    );
+    if (widget.onboarding) return SafeArea(top: false, child: content);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return PopScope<int>(
+      canPop: !_saving && !_details,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && !_saving && _details) _previous();
+      },
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+            .copyWith(statusBarColor: Colors.transparent),
+        child: Scaffold(
+          backgroundColor: dark ? _colors.surface : Colors.white,
+          body: SafeArea(child: content),
         ),
       ),
     );
