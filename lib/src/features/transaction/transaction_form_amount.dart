@@ -4,7 +4,6 @@ extension _Amount on _TransactionFormSheetState {
   void _changeAmount(int value) {
     if (value < 0) return;
     _update(() {
-      _applied = null;
       _amountController.text = formatAmount(value);
     });
     _reveal(_amountKey);
@@ -29,15 +28,6 @@ extension _Amount on _TransactionFormSheetState {
           Text(
             field.errorText!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
-          ),
-        if (_applied case final split?)
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(split.expression),
-              TextButton(onPressed: _beginSplit, child: const Text('수정')),
-              TextButton(onPressed: _restore, child: const Text('취소')),
-            ],
           ),
         Row(
           children: [

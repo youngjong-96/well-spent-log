@@ -15,7 +15,6 @@ import '../onboarding/first_record_tour.dart';
 import '../onboarding/onboarding_style.dart';
 import 'refund_source_picker_sheet.dart';
 import 'transaction_form_validation.dart';
-part 'transaction_form_split.dart';
 part 'transaction_form_keypad.dart';
 part 'transaction_form_actions.dart';
 part 'transaction_form_amount.dart';
@@ -105,10 +104,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   final _amountKey = GlobalKey();
   final _memoSectionKey = GlobalKey();
   double _keyboardInset = 0;
-  bool _splitting = false;
-  int _people = 0;
-  _Split? _applied;
-  String? _splitError;
   String? _expanded;
   bool _all = false;
   int get _amount => parseAmount(_amountController.text) ?? 0;
@@ -124,7 +119,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     }
     final record = widget.record;
     if (record != null) {
-      _applied = null;
       _expanded = null;
       _amountController.text = formatAmount(record.amount);
       _memoController.text = record.memo;
@@ -258,7 +252,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
               );
             }
             return ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: _splitting ? 580 : 780),
+              constraints: const BoxConstraints(maxHeight: 780),
               child: FractionallySizedBox(
                 heightFactor: .96,
                 alignment: Alignment.bottomCenter,
@@ -306,7 +300,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   void _applyTemplate(ExpenseTemplate template) {
     _dismissKeyboard();
     setState(() {
-      _applied = null;
       _expanded = null;
       _amountController.text = formatAmount(template.amount);
       _categoryId = template.categoryId;
@@ -324,7 +317,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   void _applyRecent(TransactionRecord record) {
     _dismissKeyboard();
     setState(() {
-      _applied = null;
       _expanded = null;
       _amountController.text = formatAmount(record.amount);
       _categoryId = record.categoryId;
@@ -430,7 +422,6 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     setState(() {
       _refundBlocked = blocked;
       _isRefund = refund && !blocked;
-      if (_isRefund) _applied = null;
     });
   }
 
