@@ -7,6 +7,7 @@ import '../features/manage/manage_screen.dart';
 import '../features/report/report_screen.dart';
 import '../features/transaction/transaction_form_sheet.dart';
 import '../features/transactions/transactions_screen.dart';
+import '../shared/formatters.dart';
 import '../shared/widgets/quick_entry_fab.dart';
 import '../shared/widgets/transaction_undo_flow.dart';
 import '../features/onboarding/onboarding_screen.dart';
@@ -216,12 +217,14 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   Future<void> _showExpenseSheet(BuildContext context) async {
     _dismissHint();
+    late int savedAmount;
     final transactionId = await showModalBottomSheet<int>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      showDragHandle: true,
-      builder: (context) => const TransactionFormSheet(),
+      showDragHandle: false,
+      builder: (context) =>
+          TransactionFormSheet(onAmountSaved: (amount) => savedAmount = amount),
     );
     if (!context.mounted || transactionId == null) {
       return;
@@ -231,8 +234,8 @@ class _AppShellState extends ConsumerState<AppShell> {
       isActive: () => mounted,
     );
     flow.showUndo(
-      message: '저장했어요',
-      label: '저장 취소',
+      message: '${formatWon(savedAmount)}을 기록했어요',
+      label: '되돌리기',
       onUndo: () => flow.run(
         operation: () => ref
             .read(financeRepositoryProvider)

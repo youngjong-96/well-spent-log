@@ -1,138 +1,160 @@
 part of 'transaction_form_sheet.dart';
 
 extension _Choices on _TransactionFormSheetState {
-  Widget _selectionRows(_FormOptions options) {
-    final categories = {for (final c in options.categories) c.id: c};
-    Widget? badge(int? id) {
-      final c = categories[id];
-      return c == null
-          ? null
-          : CategoryIconBadge(
-              name: c.name,
-              colorHex: c.colorHex,
-              size: 24,
-              radius: 7,
-            );
-    }
+  Widget _pill(
+    String label,
+    VoidCallback tap, {
+    IconData? icon,
+    Widget? badge,
+    bool selected = false,
+  }) {
+    final color = selected ? _colors.primary : _colors.onSurface;
+    return Material(
+      color: selected ? _colors.primary.withValues(alpha: .1) : _soft,
+      shape: StadiumBorder(
+        side: selected ? BorderSide(color: color) : BorderSide.none,
+      ),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: tap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 5,
+            children: [
+              if (icon != null) Icon(icon, size: 18, color: color),
+              ?badge,
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+              if (icon != null)
+                Icon(Icons.keyboard_arrow_down, size: 18, color: color),
+              if (selected) Icon(Icons.check, size: 16, color: color),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-    Widget row(
-      String label,
-      int? selected,
-      Map<int, String> items,
-      int limit,
-      ValueChanged<int> select,
-      String? Function(int?) validate, {
-      bool icons = false,
-    }) {
-      final open = _expanded == label;
-      final ids = items.keys.take(_all ? items.length : limit).toList();
-      if (selected != null &&
-          items.containsKey(selected) &&
-          !ids.contains(selected)) {
-        ids.last = selected;
-      }
-      return FormField<int>(
-        validator: (_) => validate(selected),
-        builder: (field) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+  void _panel(String name) {
+    _dismissKeyboard();
+    _update(() => _expanded = _expanded == name ? null : name);
+  }
+
+  Widget _selectionRows(_FormOptions o) {
+    final method = o.methods.where((m) => m.id == _paymentMethodId).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            spacing: 8,
+            children: [
+              _pill(
+                method?.name ?? '결제수단 선택',
+                () => _panel('payment'),
+                icon: Icons.credit_card_outlined,
+              ),
+              _pill(
+                _dayLabel,
+                () => _panel('date'),
+                icon: Icons.calendar_today_outlined,
+              ),
+            ],
+          ),
+        ),
+        if (_expanded != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: _expanded == 'date'
+                ? _dateRow()
+                : Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final m in o.methods.where((m) => m.isActive))
+                        _pill(
+                          m.name,
+                          () => _update(() {
+                            _paymentMethodId = m.id;
+                            _expanded = null;
+                          }),
+                          selected: m.id == _paymentMethodId,
+                        ),
+                    ],
+                  ),
+          ),
+        const SizedBox(height: 14),
+        Row(
           children: [
-            InkWell(
-              onTap: () {
-                _dismissKeyboard();
-                _update(() {
-                  _expanded = open ? null : label;
-                  _all = false;
-                });
-                if (!open) _revealRow(field.context);
-              },
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
-                child: Row(
-                  children: [
-                    Text(label),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          if (icons) ...[
-                            badge(selected) ?? const SizedBox(),
-                            const SizedBox(width: 6),
-                          ],
-                          Flexible(
-                            child: Text(
-                              items[selected] ?? '선택',
-                              textAlign: TextAlign.end,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(open ? Icons.expand_less : Icons.chevron_right),
-                  ],
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(formatWon(_amount), style: _Steps._bold),
                 ),
               ),
             ),
-            if (field.hasError && selected == null) Text(field.errorText!),
-            if (open)
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final id in ids)
-                    ChoiceChip(
-                      showCheckmark: false,
-                      avatar: icons ? badge(id) : null,
-                      label: Text(items[id]!, overflow: TextOverflow.ellipsis),
-                      selected: id == selected,
-                      onSelected: (_) => _update(() {
-                        select(id);
-                        _expanded = null;
-                      }),
-                    ),
-                  if (ids.length < items.length)
-                    ActionChip(
-                      label: const Text('전체 보기'),
-                      onPressed: () => _update(() => _all = true),
-                    ),
-                ],
-              ),
+            _pill('금액 수정', _previous),
           ],
         ),
-      );
-    }
-
-    return Column(
-      children: [
-        row(
-          '카테고리',
-          _categoryId,
-          {for (final c in options.categories) c.id: c.name},
-          8,
-          (id) => _categoryId = id,
-          validateTransactionCategory,
-          icons: true,
-        ),
-        const Divider(height: 1),
-        row(
-          '결제수단',
-          _paymentMethodId,
-          {for (final m in options.methods) m.id: m.name},
-          6,
-          (id) => _paymentMethodId = id,
-          validateTransactionPayment,
-        ),
-        const Divider(height: 1),
+        const SizedBox(height: 12),
       ],
     );
   }
 
-  void _revealRow(BuildContext target) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (target.mounted) Scrollable.ensureVisible(target);
-    });
+  Widget _categories(_FormOptions o) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            spacing: 18,
+            children: [
+              Text(
+                '카테고리를 누르면 바로 저장돼요',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              Text('옆으로 넘겨 보기', style: Theme.of(context).textTheme.labelSmall),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 7,
+            children: [
+              for (final c in o.categories)
+                _pill(
+                  c.name,
+                  () {
+                    _update(() => _categoryId = c.id);
+                    _save();
+                  },
+                  selected: c.id == _categoryId,
+                  badge: CategoryIconBadge(
+                    name: c.name,
+                    colorHex: c.colorHex,
+                    size: 24,
+                    radius: 8,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -150,7 +172,7 @@ class _RefundLink extends StatelessWidget {
       onTap: pickRefundSource,
       child: InputDecorator(
         decoration: InputDecoration(
-          labelText: '원 지출 연결 (선택)',
+          labelText: '원 지출 연결 · 선택',
           prefixIcon: const Icon(Icons.link),
           suffixIcon: const Icon(Icons.chevron_right),
           helperMaxLines: 3,

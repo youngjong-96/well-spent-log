@@ -27,6 +27,7 @@ part 'transaction_form_selection.dart';
 class TransactionFormSheet extends ConsumerStatefulWidget {
   const TransactionFormSheet({
     this.record,
+    this.onAmountSaved,
     this.onboarding = false,
     this.onOnboardingSaved,
     this.onOnboardingClose,
@@ -34,6 +35,7 @@ class TransactionFormSheet extends ConsumerStatefulWidget {
   });
 
   final TransactionRecord? record;
+  final ValueChanged<int>? onAmountSaved;
   final bool onboarding;
   final ValueChanged<int>? onOnboardingSaved;
   final VoidCallback? onOnboardingClose;
@@ -105,7 +107,8 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   final _memoSectionKey = GlobalKey();
   double _keyboardInset = 0;
   String? _expanded;
-  bool _all = false;
+  bool _details = false;
+  bool _amountError = false;
   int get _amount => parseAmount(_amountController.text) ?? 0;
   void _update(VoidCallback change) => setState(change);
   bool _onboardingDetails = true;
@@ -119,6 +122,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
     }
     final record = widget.record;
     if (record != null) {
+      _details = true;
       _expanded = null;
       _amountController.text = formatAmount(record.amount);
       _memoController.text = record.memo;
@@ -300,6 +304,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   void _applyTemplate(ExpenseTemplate template) {
     _dismissKeyboard();
     setState(() {
+      _details = true;
       _expanded = null;
       _amountController.text = formatAmount(template.amount);
       _categoryId = template.categoryId;
@@ -317,6 +322,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
   void _applyRecent(TransactionRecord record) {
     _dismissKeyboard();
     setState(() {
+      _details = true;
       _expanded = null;
       _amountController.text = formatAmount(record.amount);
       _categoryId = record.categoryId;
@@ -400,6 +406,10 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
             .firstOrNull
             ?.name ??
         '결제수단 선택';
+    return '$category · $method · $_dayLabel';
+  }
+
+  String get _dayLabel {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final date = DateTime(_date.year, _date.month, _date.day);
@@ -408,7 +418,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
         : date == DateTime(today.year, today.month, today.day - 1)
         ? '어제'
         : formatShortDate(_date);
-    return '$category · $method · $day';
+    return day;
   }
 
   Future<void> _selectType(bool refund) async {
@@ -427,13 +437,17 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
 
   Future<void> _save() async {
     if (_saving) return;
+    if (!widget.onboarding && _amount <= 0) {
+      _previous();
+      return;
+    }
     if (!_formKey.currentState!.validate()) {
-      if (!widget.onboarding && _amount == 0) _reveal(_amountKey);
       return;
     }
     final error = widget.onboarding
         ? validateOnboardingSelection(_categoryId, _paymentMethodId)
-        : null;
+        : validateTransactionCategory(_categoryId) ??
+              validateTransactionPayment(_paymentMethodId);
     if (error != null) {
       setState(() => _onboardingDetails = true);
       ScaffoldMessenger.of(
@@ -466,6 +480,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet>
         if (onSaved != null) {
           onSaved(id);
         } else {
+          widget.onAmountSaved?.call(amount);
           Navigator.pop(context, id);
         }
       }

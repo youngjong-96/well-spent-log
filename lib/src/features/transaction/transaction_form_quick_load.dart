@@ -16,6 +16,11 @@ class _QuickLoadSection extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.only(right: 8),
         child: ActionChip(
+          side: BorderSide.none,
+          shape: const StadiumBorder(),
+          backgroundColor: Theme.of(context).brightness == Brightness.dark
+              ? Theme.of(context).colorScheme.surfaceContainerHighest
+              : const Color(0xfff2f4f6),
           avatar: Icon(icon, size: 18),
           label: label,
           onPressed: onPressed,
@@ -37,15 +42,14 @@ class _QuickLoadSection extends StatelessWidget {
           () => applyRecent(record),
         ),
     ];
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('빠른 불러오기', style: Theme.of(context).textTheme.labelLarge),
         const SizedBox(width: 8),
-        Expanded(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(children: children),
-          ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: children),
         ),
       ],
     );
