@@ -10,9 +10,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     final license = await rootBundle.loadString(
-      'assets/fonts/NotoSansKR-LICENSE.txt',
+      'assets/fonts/Pretendard-OFL.txt',
     );
-    yield LicenseEntryWithLineBreaks(['Noto Sans KR'], license);
+    yield LicenseEntryWithLineBreaks(['Pretendard'], license);
   });
   await initializeDateFormatting('ko_KR');
 

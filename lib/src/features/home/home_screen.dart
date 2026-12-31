@@ -419,6 +419,7 @@ class _BudgetSummary extends StatelessWidget {
                       style: Theme.of(context).textTheme.headlineLarge
                           ?.copyWith(
                             fontSize: 34,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                             fontWeight: FontWeight.w800,
                             color: remaining < 0
                                 ? scheme.secondary
@@ -502,6 +503,7 @@ class _DailyAllowanceStrip extends StatelessWidget {
                     amount == null ? headline : '오늘부터 하루 ${formatWon(amount)}',
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: tone.foreground,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -819,6 +821,7 @@ class _BudgetCategoryRow extends StatelessWidget {
                       Text(
                         hasBudget ? formatWon(remaining.abs()) : budget,
                         style: text.bodyMedium?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
                           fontWeight: FontWeight.w800,
                           color: hasBudget && remaining < 0
                               ? scheme.secondary

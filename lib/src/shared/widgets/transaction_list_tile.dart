@@ -60,6 +60,7 @@ class TransactionListTile extends StatelessWidget {
                     formatWon(record.signedAmount, signed: true),
                     style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: amountColor,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                       fontWeight: FontWeight.w600,
                     ),
                   ),

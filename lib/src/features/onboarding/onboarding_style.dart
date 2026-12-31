@@ -19,8 +19,7 @@ TextStyle onboardingType(
   bool bold = false,
   double height = 1.25,
 }) => TextStyle(
-  fontFamily: 'Moneygraphy',
-  fontFamilyFallback: const ['NotoSansKR'],
+  fontFamily: 'Pretendard',
   fontSize: size,
   color: color,
   height: height,

@@ -24,13 +24,18 @@ void main() {
     expect(font.lengthInBytes, greaterThan(1000000));
   });
 
-  test('app themes use Moneygraphy with a Korean fallback', () {
+  test('Pretendard bundles the copyright and full OFL', () async {
+    final license = await rootBundle.loadString(
+      'assets/fonts/Pretendard-OFL.txt',
+    );
+    expect(license, contains('Copyright (c) 2021, Kil Hyung-jin'));
+    expect(license, contains('SIL Open Font License, Version 1.1'));
+    expect(license, contains('DISCLAIMER'));
+  });
+
+  test('app themes use Pretendard', () {
     for (final theme in [AppTheme.light, AppTheme.dark]) {
-      expect(theme.textTheme.bodyMedium?.fontFamily, 'Moneygraphy');
-      expect(
-        theme.textTheme.bodyMedium?.fontFamilyFallback,
-        contains('NotoSansKR'),
-      );
+      expect(theme.textTheme.bodyMedium?.fontFamily, 'Pretendard');
     }
   });
 

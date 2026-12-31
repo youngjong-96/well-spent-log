@@ -38,14 +38,20 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/OFL.txt
-    - assets/fonts/NotoSansKR-LICENSE.txt
+    - assets/fonts/Pretendard-OFL.txt
   fonts:
-    - family: Moneygraphy
+    - family: Pretendard
       fonts:
-        - asset: "assets/fonts/Moneygraphy Font/TTF/Moneygraphy-Rounded.ttf"
-    - family: NotoSansKR
-      fonts:
-        - asset: assets/fonts/NotoSansKR-Variable.ttf
+        - asset: assets/fonts/Pretendard-Regular.otf
+          weight: 400
+        - asset: assets/fonts/Pretendard-Medium.otf
+          weight: 500
+        - asset: assets/fonts/Pretendard-SemiBold.otf
+          weight: 600
+        - asset: assets/fonts/Pretendard-Bold.otf
+          weight: 700
+        - asset: assets/fonts/Pretendard-ExtraBold.otf
+          weight: 800
   shaders:
     - shaders/ink_sparkle.frag
     - shaders/stretch_effect.frag

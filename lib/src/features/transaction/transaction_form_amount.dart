@@ -20,6 +20,7 @@ extension _Amount on _TransactionFormSheetState {
               formatWon(_amount),
               style: TextStyle(
                 fontSize: 48,
+                fontFeatures: const [FontFeature.tabularFigures()],
                 fontWeight: FontWeight.w800,
                 color: _amount == 0 ? _colors.outline : _colors.onSurface,
               ),

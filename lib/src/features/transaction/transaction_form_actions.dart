@@ -5,7 +5,11 @@ extension _Steps on _TransactionFormSheetState {
       ? _colors.surfaceContainerHighest
       : const Color(0xfff2f4f6);
   ColorScheme get _colors => Theme.of(context).colorScheme;
-  static const _bold = TextStyle(fontSize: 25, fontWeight: FontWeight.w800);
+  static const _bold = TextStyle(
+    fontSize: 25,
+    fontFeatures: [FontFeature.tabularFigures()],
+    fontWeight: FontWeight.w800,
+  );
   void _previous() {
     _dismissKeyboard();
     if (!_details) {
@@ -48,6 +52,7 @@ extension _Steps on _TransactionFormSheetState {
       padding: const EdgeInsets.symmetric(horizontal: 10),
       textStyle: Theme.of(context).textTheme.titleMedium!.copyWith(
         fontSize: 16,
+        fontFeatures: const [FontFeature.tabularFigures()],
         fontWeight: FontWeight.w700,
       ),
     );

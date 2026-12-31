@@ -16,15 +16,17 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() async {
     await initializeDateFormatting('ko_KR');
-    for (final (family, asset) in [
-      (
-        'Moneygraphy',
-        'assets/fonts/Moneygraphy Font/TTF/Moneygraphy-Rounded.ttf',
-      ),
-      ('NotoSansKR', 'assets/fonts/NotoSansKR-Variable.ttf'),
+    final loader = FontLoader('Pretendard');
+    for (final weight in [
+      'Regular',
+      'Medium',
+      'SemiBold',
+      'Bold',
+      'ExtraBold',
     ]) {
-      await (FontLoader(family)..addFont(rootBundle.load(asset))).load();
+      loader.addFont(rootBundle.load('assets/fonts/Pretendard-$weight.otf'));
     }
+    await loader.load();
   });
 
   void checkBreakdown(

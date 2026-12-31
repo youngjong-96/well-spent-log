@@ -438,6 +438,7 @@ class _Summary extends StatelessWidget {
                       child: Text(
                         formatWon(total),
                         style: theme.textTheme.headlineMedium?.copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
                           fontWeight: FontWeight.w800,
                         ),
                       ),

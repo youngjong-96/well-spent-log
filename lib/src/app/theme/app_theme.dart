@@ -95,8 +95,7 @@ class AppTheme {
     final base = ThemeData(
       useMaterial3: true,
       brightness: brightness,
-      fontFamily: 'Moneygraphy',
-      fontFamilyFallback: const ['NotoSansKR'],
+      fontFamily: 'Pretendard',
       colorScheme: scheme,
       scaffoldBackgroundColor: scaffoldColor,
     );
